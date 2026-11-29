@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/overmindv/content/internal/pkg/domain"
@@ -28,10 +29,12 @@ func (s *ContentItemStore) RestorePublishedRevision(ctx context.Context, input d
 		}
 
 		var wasPublished bool
-		const published = `
-			SELECT EXISTS (SELECT 1 FROM content_catalog_versions
-			               WHERE material_id = $1 AND revision_id = $2 AND NOT tombstone)`
-		if err = tx.QueryRow(ctx, published, input.ContentItemID, input.SourceRevisionID).Scan(&wasPublished); err != nil {
+		published := pg.SELECT(pg.EXISTS(pg.SELECT(sqlOne).
+			FROM(contentCatalogVersions).
+			WHERE(contentCatalogVersions.MaterialID.EQ(uuidParam(input.ContentItemID)).
+				AND(contentCatalogVersions.RevisionID.EQ(uuidParam(input.SourceRevisionID))).
+				AND(pg.NOT(contentCatalogVersions.Tombstone)))))
+		if err = jetQueryRow(ctx, tx, published).Scan(&wasPublished); err != nil {
 			return err
 		}
 		if !wasPublished {
@@ -45,13 +48,44 @@ func (s *ContentItemStore) RestorePublishedRevision(ctx context.Context, input d
 			return err
 		}
 
-		const insert = `
-			INSERT INTO content_revisions (id, content_item_id, revision, format, source, source_hash, created_by, restored_from_revision_id)
-			SELECT $3, $1, (SELECT max(revision) + 1 FROM content_revisions WHERE content_item_id = $1),
-			       format, source, source_hash, $4, id
-			FROM content_revisions WHERE content_item_id = $1 AND id = $2
-			RETURNING id, content_item_id, revision, format, source, source_hash, message, created_by, created_at, restored_from_revision_id`
-		revision, err = scanContentRevision(tx.QueryRow(ctx, insert, input.ContentItemID, input.SourceRevisionID, uuid.NewString(), input.ActorID))
+		insert := contentRevisions.INSERT(
+			contentRevisions.ID,
+			contentRevisions.ContentItemID,
+			contentRevisions.Revision,
+			contentRevisions.Format,
+			contentRevisions.Source,
+			contentRevisions.SourceHash,
+			contentRevisions.CreatedBy,
+			contentRevisions.RestoredFromRevisionID,
+		).
+			QUERY(pg.SELECT(
+				uuidParam(uuid.NewString()),
+				uuidParam(input.ContentItemID),
+				scalar(pg.SELECT(pg.IntExp(pg.MAXi(contentRevisions.Revision)).ADD(sqlOne)).
+					FROM(contentRevisions).
+					WHERE(contentRevisions.ContentItemID.EQ(uuidParam(input.ContentItemID)))),
+				contentRevisions.Format,
+				contentRevisions.Source,
+				contentRevisions.SourceHash,
+				uuidParam(input.ActorID),
+				contentRevisions.ID,
+			).
+				FROM(contentRevisions).
+				WHERE(contentRevisions.ContentItemID.EQ(uuidParam(input.ContentItemID)).
+					AND(contentRevisions.ID.EQ(uuidParam(input.SourceRevisionID))))).
+			RETURNING(
+				contentRevisions.ID,
+				contentRevisions.ContentItemID,
+				contentRevisions.Revision,
+				contentRevisions.Format,
+				contentRevisions.Source,
+				contentRevisions.SourceHash,
+				contentRevisions.Message,
+				contentRevisions.CreatedBy,
+				contentRevisions.CreatedAt,
+				contentRevisions.RestoredFromRevisionID,
+			)
+		revision, err = scanContentRevision(jetQueryRow(ctx, tx, insert))
 		if err != nil {
 			return err
 		}
@@ -60,12 +94,22 @@ func (s *ContentItemStore) RestorePublishedRevision(ctx context.Context, input d
 			return err
 		}
 
-		const publish = `
-			UPDATE content_items SET published_revision_id = $2,
-			    current_revision_id = CASE WHEN current_revision_id = published_revision_id THEN $2 ELSE current_revision_id END,
-			    published_at = statement_timestamp(), updated_at = statement_timestamp(), updated_by = $3
-			WHERE id = $1`
-		if _, err = tx.Exec(ctx, publish, input.ContentItemID, revision.ID, input.ActorID); err != nil {
+		publish := contentItems.UPDATE(
+			contentItems.PublishedRevisionID,
+			contentItems.CurrentRevisionID,
+			contentItems.PublishedAt,
+			contentItems.UpdatedAt,
+			contentItems.UpdatedBy,
+		).
+			SET(
+				uuidParam(revision.ID),
+				pg.CASE().WHEN(contentItems.CurrentRevisionID.EQ(contentItems.PublishedRevisionID)).THEN(uuidParam(revision.ID)).ELSE(contentItems.CurrentRevisionID),
+				statementTime,
+				statementTime,
+				uuidParam(input.ActorID),
+			).
+			WHERE(contentItems.ID.EQ(uuidParam(input.ContentItemID)))
+		if _, err = jetExec(ctx, tx, publish); err != nil {
 			return err
 		}
 		updated, err := s.get(ctx, tx, input.ContentItemID, "")

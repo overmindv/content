@@ -2,34 +2,33 @@ package postgres
 
 import (
 	"context"
-	"fmt"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/overmindv/content/internal/pkg/domain"
 )
 
-const catalogTopicIDs = `ARRAY(
-	SELECT t.topic_id::text FROM content_item_topics AS t WHERE t.content_item_id = i.id ORDER BY t.topic_id
-)`
-
-const replaceContentTopics = `
-		removed AS (
-		    DELETE FROM content_item_topics
-		    WHERE content_item_id = $1 AND NOT (topic_id = ANY(COALESCE($2::uuid[], '{}')))
-		)
-		INSERT INTO content_item_topics (content_item_id, topic_id)
-		SELECT $1, unnest($2::uuid[]) ON CONFLICT DO NOTHING
-	`
-
 func writeLearningMetadata(ctx context.Context, tx pgx.Tx, id string, learning *domain.LearningMetadata) error {
-	const query = `
-		WITH metadata AS (
-		    UPDATE content_items SET estimated_minutes = $3, learning_outcomes = COALESCE($4::text[], '{}')
-		    WHERE id = $1
-		), ` + replaceContentTopics
-	_, err := tx.Exec(ctx, query, id, learning.TopicIDs, learning.EstimatedMinutes, learning.LearningOutcomes)
+	metadataCTE := pg.CTE("metadata").AS(contentItems.UPDATE(contentItems.EstimatedMinutes, contentItems.LearningOutcomes).
+		SET(pg.CAST(valueParam(learning.EstimatedMinutes)).AS_INTEGER(), pg.COALESCE(textArray(learning.LearningOutcomes), pg.NewEnumValue("{}"))).
+		WHERE(contentItems.ID.EQ(uuidParam(id))))
+	_, err := jetExec(ctx, tx, replaceContentTopics(id, learning.TopicIDs, metadataCTE))
 
 	return err
+}
+
+func replaceContentTopics(itemID string, topicIDs []string, ctes ...pg.CommonTableExpression) pg.Statement {
+	topic := contentItemTopics
+	topics := uuidArray(topicIDs)
+	retained := pg.ArrayExp[pg.StringExpression](pg.COALESCE(topics, pg.NewEnumValue("{}")))
+	removed := pg.CTE("removed").AS(topic.DELETE().
+		WHERE(topic.ContentItemID.EQ(uuidParam(itemID)).
+			AND(pg.NOT(topic.TopicID.EQ(pg.ANY(retained))))))
+	insert := topic.INSERT(topic.ContentItemID, topic.TopicID).
+		QUERY(pg.SELECT(uuidParam(itemID), pg.Func("unnest", topics))).
+		ON_CONFLICT().DO_NOTHING()
+
+	return pg.WITH(append(ctes, removed)...)(insert)
 }
 
 func (s *ContentItemStore) ListCatalog(ctx context.Context, filter domain.CatalogFilter, cursor *domain.CatalogCursor) ([]domain.CatalogEntry, error) {
@@ -51,38 +50,47 @@ func (s *ContentItemStore) ListCatalog(ctx context.Context, filter domain.Catalo
 }
 
 func catalogQuery(filter domain.CatalogFilter, cursor *domain.CatalogCursor) (string, []any) {
-	query := `
-		SELECT i.id, i.type, i.title, i.slug, i.status, i.created_by, i.created_at,
-		       CASE WHEN i.status = 'published' THEN i.published_revision_id ELSE i.current_revision_id END,
-		       i.estimated_minutes, i.learning_outcomes, ` + catalogTopicIDs + `
-		FROM content_items AS i
-		WHERE ((i.status <> 'published' AND i.created_by = $1)
-		    OR (i.status = 'published' AND NOT i.moderation_hidden AND EXISTS (
-		        SELECT 1 FROM content_revisions AS r WHERE r.id = i.published_revision_id AND r.content_item_id = i.id
-		    )))`
-	args := []any{nullableString(filter.ActorID)}
+	item := contentItems.AS("i")
+	revision := contentRevisions
+	published := pg.EXISTS(pg.SELECT(sqlOne).FROM(revision).
+		WHERE(revision.ID.EQ(item.PublishedRevisionID).AND(revision.ContentItemID.EQ(item.ID))))
+	visible := item.Status.NOT_EQ(publishedState).AND(item.CreatedBy.EQ(uuidParam(nullableString(filter.ActorID)))).
+		OR(item.Status.EQ(publishedState).AND(pg.NOT(item.ModerationHidden)).AND(published))
 	if filter.TopicID != "" {
-		args = append(args, filter.TopicID)
-		query += fmt.Sprintf(` AND EXISTS (SELECT 1 FROM content_item_topics AS b WHERE b.content_item_id = i.id AND b.topic_id = $%d)`, len(args))
+		topic := contentItemTopics
+		visible = visible.AND(pg.EXISTS(pg.SELECT(sqlOne).FROM(topic).
+			WHERE(topic.ContentItemID.EQ(item.ID).AND(topic.TopicID.EQ(uuidParam(filter.TopicID))))))
 	}
 	if filter.AuthorID != "" {
-		args = append(args, filter.AuthorID)
-		query += fmt.Sprintf(` AND i.created_by = $%d`, len(args))
+		visible = visible.AND(item.CreatedBy.EQ(uuidParam(filter.AuthorID)))
 	}
 	if filter.Status != "" {
-		args = append(args, filter.Status)
-		query += fmt.Sprintf(` AND i.status = $%d`, len(args))
+		visible = visible.AND(item.Status.EQ(pg.Text(string(filter.Status))))
 	}
 	if filter.Search != "" {
-		args = append(args, "%"+filter.Search+"%")
-		query += fmt.Sprintf(` AND i.title ILIKE $%d`, len(args))
+		visible = visible.AND(pg.BoolExp(pg.CustomExpression(item.Title, pg.Token("ILIKE"), pg.Text("%"+filter.Search+"%"))))
 	}
 	if cursor != nil {
-		args = append(args, cursor.CreatedAt, cursor.ID)
-		query += fmt.Sprintf(` AND (i.created_at, i.id) < ($%d, $%d)`, len(args)-1, len(args))
+		visible = visible.AND(pg.ROW(item.CreatedAt, item.ID).
+			LT(pg.ROW(pg.TimestampzT(cursor.CreatedAt), uuidParam(cursor.ID))))
 	}
-	args = append(args, filter.PageSize+1)
-	query += fmt.Sprintf(` ORDER BY i.created_at DESC, i.id DESC LIMIT $%d`, len(args))
 
-	return query, args
+	return pg.SELECT(
+		item.ID, item.Type, item.Title, item.Slug, item.Status, item.CreatedBy, item.CreatedAt,
+		pg.CASE().WHEN(item.Status.EQ(publishedState)).THEN(item.PublishedRevisionID).ELSE(item.CurrentRevisionID),
+		item.EstimatedMinutes, item.LearningOutcomes, catalogTopicIDs(item.ID),
+	).FROM(item).WHERE(visible).
+		ORDER_BY(item.CreatedAt.DESC(), item.ID.DESC()).
+		FETCH_FIRST(pg.Int(int64(filter.PageSize + 1))).ROWS_ONLY().Sql()
+}
+
+func catalogTopicIDs(itemID pg.StringExpression) pg.Expression {
+	topic := contentItemTopics
+
+	return pg.CustomExpression(
+		pg.Token("ARRAY("),
+		pg.SELECT(pg.CAST(topic.TopicID).AS_TEXT()).FROM(topic).
+			WHERE(topic.ContentItemID.EQ(itemID)).ORDER_BY(topic.TopicID.ASC()),
+		pg.Token(")"),
+	)
 }
