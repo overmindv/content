@@ -6,39 +6,84 @@ import (
 	"math"
 	"time"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
+	"github.com/overmindv/content/internal/adapter/postgres/generated/table"
 	"github.com/overmindv/content/internal/pkg/domain"
 	"github.com/overmindv/content/internal/pkg/service"
 	"github.com/overmindv/content/internal/pkg/validator"
 )
 
-const proposalReader = `(i.created_by = $2 OR (NOT i.moderation_hidden AND (p.author_id = $2 OR (
-	p.status = 'open' AND (NOT p.initial_publication OR (` + currentInitialDraft + `)) AND EXISTS (
-		SELECT 1 FROM content_change_review_assignments AS a
-		JOIN content_change_proposal_revisions AS v ON v.proposal_id = a.proposal_id AND v.id = a.revision_id
-		WHERE a.proposal_id = p.id AND a.revision_id = p.head_revision_id
-		  AND a.reviewer_id = $2 AND a.revoked_at IS NULL
-		  AND v.review_verified_until > statement_timestamp()
-	)
-))))`
+func proposalReader(proposal *table.ContentChangeProposalsTable, item *table.ContentItemsTable, actorID string) pg.BoolExpression {
+	assignment := contentChangeReviewAssignments
+	revision := contentChangeProposalRevisions.AS("verified")
+	actor := uuidParam(actorID)
+	verifiedReviewer := pg.EXISTS(pg.SELECT(sqlOne).
+		FROM(assignment.INNER_JOIN(revision, revision.ProposalID.EQ(assignment.ProposalID).
+			AND(revision.ID.EQ(assignment.RevisionID)))).
+		WHERE(assignment.ProposalID.EQ(proposal.ID).
+			AND(assignment.RevisionID.EQ(proposal.HeadRevisionID)).
+			AND(assignment.ReviewerID.EQ(actor)).
+			AND(assignment.RevokedAt.IS_NULL()).
+			AND(revision.ReviewVerifiedUntil.GT(statementTime))))
+	reviewerMayRead := proposal.Status.EQ(openProposalState).
+		AND(pg.NOT(proposal.InitialPublication).OR(currentInitialDraft(proposal, item))).
+		AND(verifiedReviewer)
+
+	return item.CreatedBy.EQ(actor).
+		OR(pg.NOT(item.ModerationHidden).AND(proposal.AuthorID.EQ(actor).OR(reviewerMayRead)))
+}
+
+func currentInitialDraft(proposal *table.ContentChangeProposalsTable, item *table.ContentItemsTable) pg.BoolExpression {
+	return item.Status.EQ(draftState).
+		AND(item.PublishedRevisionID.IS_NULL()).
+		AND(item.CurrentRevisionID.IS_NOT_DISTINCT_FROM(proposal.BaseRevisionID)).
+		AND(item.CreatedBy.EQ(proposal.AuthorID))
+}
+
+func activeReviewTarget(proposal *table.ContentChangeProposalsTable, item *table.ContentItemsTable) pg.BoolExpression {
+	published := pg.NOT(proposal.InitialPublication).AND(item.Status.EQ(publishedState))
+	initial := proposal.InitialPublication.AND(currentInitialDraft(proposal, item))
+
+	return pg.NOT(item.ModerationHidden).AND(published.OR(initial))
+}
 
 func (s *ContentItemStore) ListChangeProposalHistory(ctx context.Context, input domain.ChangeProposalHistoryInput) (domain.ChangeProposalHistory, error) {
-	const query = `
-		SELECT p.author_id, COALESCE(r.base_revision_id, p.base_revision_id), r.id, r.parent_revision_id, r.ordinal, r.message, r.created_at
-		FROM content_change_proposals AS p
-		JOIN content_items AS i ON i.id = p.content_item_id
-		LEFT JOIN LATERAL (
-		    SELECT id, parent_revision_id, base_revision_id, ordinal, message, created_at
-		    FROM content_change_proposal_revisions
-		    WHERE proposal_id = p.id AND ordinal <= $3
-		    ORDER BY ordinal DESC LIMIT $4
-		) AS r ON true
-		WHERE p.id = $1 AND ` + proposalReader + ` ORDER BY r.ordinal DESC`
 	var lastOrdinal int32 = math.MaxInt32
 	if input.BeforeOrdinal != 0 {
 		lastOrdinal = input.BeforeOrdinal - 1
 	}
-	rows, err := s.db.Query(ctx, query, input.ProposalID, input.ActorID, lastOrdinal, input.PageSize+1)
+	proposalTable := contentChangeProposals.AS("p")
+	itemTable := contentItems.AS("i")
+	rPage := pg.LATERAL(pg.SELECT(
+		contentChangeProposalRevisions.ID.AS("id"),
+		contentChangeProposalRevisions.ParentRevisionID.AS("parent_revision_id"),
+		contentChangeProposalRevisions.BaseRevisionID.AS("base_revision_id"),
+		contentChangeProposalRevisions.Ordinal.AS("ordinal"),
+		contentChangeProposalRevisions.Message.AS("message"),
+		contentChangeProposalRevisions.CreatedAt.AS("created_at"),
+	).
+		FROM(contentChangeProposalRevisions).
+		WHERE(contentChangeProposalRevisions.ProposalID.EQ(proposalTable.ID).
+			AND(contentChangeProposalRevisions.Ordinal.LT_EQ(pg.CAST(valueParam(lastOrdinal)).AS_INTEGER()))).
+		ORDER_BY(contentChangeProposalRevisions.Ordinal.DESC()).FETCH_FIRST(pg.Int(int64(input.PageSize + 1))).ROWS_ONLY()).AS("r")
+
+	query := pg.SELECT(
+		proposalTable.AuthorID,
+		pg.COALESCE(pg.StringColumn("base_revision_id").From(rPage), proposalTable.BaseRevisionID),
+		pg.StringColumn("id").From(rPage),
+		pg.StringColumn("parent_revision_id").From(rPage),
+		pg.IntegerColumn("ordinal").From(rPage),
+		pg.StringColumn("message").From(rPage),
+		pg.TimestampzColumn("created_at").From(rPage),
+	).
+		FROM(proposalTable.
+			INNER_JOIN(itemTable, itemTable.ID.EQ(proposalTable.ContentItemID)).
+			LEFT_JOIN(rPage, sqlTrue)).
+		WHERE(proposalTable.ID.EQ(uuidParam(input.ProposalID)).
+			AND(proposalReader(proposalTable, itemTable, input.ActorID))).
+		ORDER_BY(pg.IntegerColumn("ordinal").From(rPage).DESC())
+	rows, err := jetQuery(ctx, s.db, query)
 	if err != nil {
 		return domain.ChangeProposalHistory{}, err
 	}
@@ -78,17 +123,27 @@ func (s *ContentItemStore) ListChangeProposalHistory(ctx context.Context, input 
 }
 
 func (s *ContentItemStore) GetChangeProposalDiffSources(ctx context.Context, input domain.ChangeProposalDiffInput) (domain.ChangeProposalDiffSources, error) {
-	const query = `
-		SELECT b.id, r.id,
-		       CASE WHEN octet_length(b.source) <= $4 THEN b.source END,
-		       CASE WHEN octet_length(r.source) <= $4 THEN r.source END
-		FROM content_change_proposals AS p
-		JOIN content_items AS i ON i.id = p.content_item_id
-		LEFT JOIN content_change_proposal_revisions AS r ON r.proposal_id = p.id AND r.id = COALESCE($3, p.head_revision_id)
-		LEFT JOIN content_revisions AS b ON b.id = COALESCE(r.base_revision_id, p.base_revision_id) AND b.content_item_id = p.content_item_id
-		WHERE p.id = $1 AND ` + proposalReader
 	var baseID, revisionID, base, source *string
-	err := s.db.QueryRow(ctx, query, input.ProposalID, input.ActorID, nullableString(input.RevisionID), validator.MaxSourceBytes).
+	proposalTable := contentChangeProposals.AS("p")
+	itemTable := contentItems.AS("i")
+	proposalRevisionTable := contentChangeProposalRevisions.AS("r")
+	baseRevisionTable := contentRevisions.AS("b")
+
+	query := pg.SELECT(
+		baseRevisionTable.ID,
+		proposalRevisionTable.ID,
+		pg.CASE().WHEN(pg.OCTET_LENGTH(baseRevisionTable.Source).LT_EQ(pg.CAST(valueParam(validator.MaxSourceBytes)).AS_INTEGER())).THEN(baseRevisionTable.Source),
+		pg.CASE().WHEN(pg.OCTET_LENGTH(proposalRevisionTable.Source).LT_EQ(pg.CAST(valueParam(validator.MaxSourceBytes)).AS_INTEGER())).THEN(proposalRevisionTable.Source),
+	).
+		FROM(proposalTable.
+			INNER_JOIN(itemTable, itemTable.ID.EQ(proposalTable.ContentItemID)).
+			LEFT_JOIN(proposalRevisionTable, proposalRevisionTable.ProposalID.EQ(proposalTable.ID).
+				AND(proposalRevisionTable.ID.EQ(pg.StringExp(pg.COALESCE(uuidParam(nullableString(input.RevisionID)), proposalTable.HeadRevisionID))))).
+			LEFT_JOIN(baseRevisionTable, baseRevisionTable.ID.EQ(pg.StringExp(pg.COALESCE(proposalRevisionTable.BaseRevisionID, proposalTable.BaseRevisionID))).
+				AND(baseRevisionTable.ContentItemID.EQ(proposalTable.ContentItemID)))).
+		WHERE(proposalTable.ID.EQ(uuidParam(input.ProposalID)).
+			AND(proposalReader(proposalTable, itemTable, input.ActorID)))
+	err := jetQueryRow(ctx, s.db, query).
 		Scan(&baseID, &revisionID, &base, &source)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.ChangeProposalDiffSources{}, service.ErrProposalNotFound

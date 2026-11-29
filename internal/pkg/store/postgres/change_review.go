@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/overmindv/content/internal/pkg/domain"
 	"github.com/overmindv/content/internal/pkg/service"
@@ -18,19 +19,26 @@ type reviewScope struct {
 	itemID string
 }
 
-const reviewScopeSQL = `
-	SELECT p.status, p.head_revision_id, p.author_id, i.created_by, p.content_item_id
-	FROM content_change_proposals AS p
-	JOIN content_items AS i ON i.id = p.content_item_id
-	WHERE p.id = $1`
-
 func loadReviewScope(ctx context.Context, q queryer, actor domain.ReviewActor, lock bool) (reviewScope, error) {
-	query := reviewScopeSQL + ` AND ` + proposalReader
+	proposalTable := contentChangeProposals.AS("p")
+	itemTable := contentItems.AS("i")
+
+	query := pg.SELECT(
+		proposalTable.Status,
+		proposalTable.HeadRevisionID,
+		proposalTable.AuthorID,
+		itemTable.CreatedBy,
+		proposalTable.ContentItemID,
+	).
+		FROM(proposalTable.
+			INNER_JOIN(itemTable, itemTable.ID.EQ(proposalTable.ContentItemID))).
+		WHERE(proposalTable.ID.EQ(uuidParam(actor.ProposalID)).
+			AND(proposalReader(proposalTable, itemTable, actor.ActorID)))
 	if lock {
-		query += ` FOR UPDATE OF p`
+		query.FOR(pg.UPDATE().OF(proposalTable))
 	}
 
-	return scanReviewScope(q.QueryRow(ctx, query, actor.ProposalID, actor.ActorID))
+	return scanReviewScope(jetQueryRow(ctx, q, query))
 }
 
 func scanReviewScope(row scanner) (reviewScope, error) {
@@ -85,36 +93,73 @@ func (s *ContentItemStore) SubmitReviewDecision(ctx context.Context, input domai
 		if input.RevisionID != scope.headID {
 			return domain.ReviewDecision{}, service.ErrRevisionConflict
 		}
-		const save = `
-			WITH voted AS (
-			    UPDATE content_change_review_assignments SET decision = $4, reason = $5, decided_at = NOW()
-			    WHERE proposal_id = $1 AND revision_id = $2 AND reviewer_id = $3 AND revoked_at IS NULL AND decision IS NULL
-			      AND EXISTS (
-			          SELECT 1 FROM content_change_proposal_revisions
-			          WHERE proposal_id = $1 AND id = $2 AND review_verified_until > statement_timestamp()
-			      )
-			    RETURNING reviewer_id, slot, decision, reason, decided_at
-			), scheduled AS (
-			    UPDATE content_change_proposal_revisions
-			    SET review_due_at = LEAST(review_due_at, statement_timestamp()), review_check_token = NULL
-			    WHERE proposal_id = $1 AND id = $2 AND review_due_at IS NOT NULL AND EXISTS (
-			        SELECT 1 FROM voted
-			        JOIN content_change_review_assignments AS other ON other.proposal_id = $1 AND other.revision_id = $2
-			        WHERE voted.slot IN (1, 2) AND other.slot IN (1, 2) AND other.reviewer_id <> voted.reviewer_id
-			          AND other.revoked_at IS NULL AND other.decision <> voted.decision
-			    )
-			)
-			SELECT reviewer_id, decision, reason, decided_at FROM voted
-			UNION ALL
-			SELECT reviewer_id, decision, reason, decided_at FROM content_change_review_assignments
-			WHERE proposal_id = $1 AND revision_id = $2 AND reviewer_id = $3 AND revoked_at IS NULL AND decision IS NOT NULL
-			  AND EXISTS (
-			      SELECT 1 FROM content_change_proposal_revisions
-			      WHERE proposal_id = $1 AND id = $2 AND review_verified_until > statement_timestamp()
-			  )
-		`
 		var decision domain.ReviewDecision
-		err := tx.QueryRow(ctx, save, input.ProposalID, input.RevisionID, input.ActorID, input.Decision, input.Reason).
+		votedCTE := pg.CTE(
+			"voted",
+			pg.StringColumn("reviewer_id"),
+			pg.IntegerColumn("slot"),
+			pg.StringColumn("decision"),
+			pg.StringColumn("reason"),
+			pg.TimestampzColumn("decided_at"),
+		).AS(contentChangeReviewAssignments.UPDATE(contentChangeReviewAssignments.Decision, contentChangeReviewAssignments.Reason, contentChangeReviewAssignments.DecidedAt).
+			SET(pg.Text(string(input.Decision)), pg.Text(input.Reason), pg.NOW()).
+			WHERE(contentChangeReviewAssignments.ProposalID.EQ(uuidParam(input.ProposalID)).
+				AND(contentChangeReviewAssignments.RevisionID.EQ(uuidParam(input.RevisionID))).
+				AND(contentChangeReviewAssignments.ReviewerID.EQ(uuidParam(input.ActorID))).
+				AND(contentChangeReviewAssignments.RevokedAt.IS_NULL()).
+				AND(contentChangeReviewAssignments.Decision.IS_NULL()).
+				AND(pg.EXISTS(pg.SELECT(sqlOne).
+					FROM(contentChangeProposalRevisions).
+					WHERE(contentChangeProposalRevisions.ProposalID.EQ(uuidParam(input.ProposalID)).
+						AND(contentChangeProposalRevisions.ID.EQ(uuidParam(input.RevisionID))).
+						AND(contentChangeProposalRevisions.ReviewVerifiedUntil.GT(statementTime)))))).
+			RETURNING(
+				contentChangeReviewAssignments.ReviewerID,
+				contentChangeReviewAssignments.Slot,
+				contentChangeReviewAssignments.Decision,
+				contentChangeReviewAssignments.Reason,
+				contentChangeReviewAssignments.DecidedAt,
+			))
+		otherTable := contentChangeReviewAssignments.AS("other")
+		scheduledCTE := pg.CTE("scheduled").AS(contentChangeProposalRevisions.UPDATE(contentChangeProposalRevisions.ReviewDueAt, contentChangeProposalRevisions.ReviewCheckToken).
+			SET(pg.LEAST(contentChangeProposalRevisions.ReviewDueAt, statementTime), pg.NULL).
+			WHERE(contentChangeProposalRevisions.ProposalID.EQ(uuidParam(input.ProposalID)).
+				AND(contentChangeProposalRevisions.ID.EQ(uuidParam(input.RevisionID))).
+				AND(contentChangeProposalRevisions.ReviewDueAt.IS_NOT_NULL()).
+				AND(pg.EXISTS(pg.SELECT(sqlOne).
+					FROM(votedCTE.
+						INNER_JOIN(otherTable, otherTable.ProposalID.EQ(uuidParam(input.ProposalID)).
+							AND(otherTable.RevisionID.EQ(uuidParam(input.RevisionID))))).
+					WHERE(pg.IntegerColumn("slot").From(votedCTE).IN(sqlOne, sqlTwo).
+						AND(otherTable.Slot.IN(sqlOne, sqlTwo)).
+						AND(otherTable.ReviewerID.NOT_EQ(pg.StringColumn("reviewer_id").From(votedCTE))).
+						AND(otherTable.RevokedAt.IS_NULL()).
+						AND(otherTable.Decision.NOT_EQ(pg.StringColumn("decision").From(votedCTE))))))))
+		save := pg.WITH(votedCTE, scheduledCTE)(pg.SELECT(
+			pg.StringColumn("reviewer_id").From(votedCTE),
+			pg.StringColumn("decision").From(votedCTE),
+			pg.StringColumn("reason").From(votedCTE),
+			pg.TimestampzColumn("decided_at").From(votedCTE),
+		).
+			FROM(votedCTE).
+			UNION_ALL(pg.SELECT(
+				contentChangeReviewAssignments.ReviewerID,
+				contentChangeReviewAssignments.Decision,
+				contentChangeReviewAssignments.Reason,
+				contentChangeReviewAssignments.DecidedAt,
+			).
+				FROM(contentChangeReviewAssignments).
+				WHERE(contentChangeReviewAssignments.ProposalID.EQ(uuidParam(input.ProposalID)).
+					AND(contentChangeReviewAssignments.RevisionID.EQ(uuidParam(input.RevisionID))).
+					AND(contentChangeReviewAssignments.ReviewerID.EQ(uuidParam(input.ActorID))).
+					AND(contentChangeReviewAssignments.RevokedAt.IS_NULL()).
+					AND(contentChangeReviewAssignments.Decision.IS_NOT_NULL()).
+					AND(pg.EXISTS(pg.SELECT(sqlOne).
+						FROM(contentChangeProposalRevisions).
+						WHERE(contentChangeProposalRevisions.ProposalID.EQ(uuidParam(input.ProposalID)).
+							AND(contentChangeProposalRevisions.ID.EQ(uuidParam(input.RevisionID))).
+							AND(contentChangeProposalRevisions.ReviewVerifiedUntil.GT(statementTime))))))))
+		err := jetQueryRow(ctx, tx, save).
 			Scan(&decision.ReviewerID, &decision.Decision, &decision.Reason, &decision.CreatedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.ReviewDecision{}, service.ErrReviewNotAllowed
@@ -131,23 +176,64 @@ func (s *ContentItemStore) SubmitReviewDecision(ctx context.Context, input domai
 }
 
 func (s *ContentItemStore) GetReviewRevisionStatus(ctx context.Context, ref domain.ReviewRevisionRef) (domain.ReviewRevisionStatus, error) {
-	query := `
-		SELECT r.id, (p.status = 'open' AND r.id = p.head_revision_id), r.review_topic_id,
-		       COALESCE(r.review_verified_until > statement_timestamp(), false),
-		       vote.reviewer_id, vote.slot, vote.decision, vote.reason, vote.decided_at
-		FROM content_change_proposals AS p
-		JOIN content_items AS i ON i.id = p.content_item_id
-		LEFT JOIN content_change_proposal_revisions AS r ON r.proposal_id = p.id AND r.id = COALESCE($3, p.head_revision_id)
-		LEFT JOIN LATERAL (
-			SELECT a.reviewer_id, a.slot, a.decision, a.reason, a.decided_at
-			FROM content_change_review_assignments AS a
-			WHERE a.proposal_id = p.id AND a.revision_id = r.id AND a.revoked_at IS NULL
-			UNION ALL
-			SELECT d.reviewer_id, 0::smallint, d.decision, d.reason, d.created_at
-			FROM content_change_review_decisions AS d WHERE d.proposal_id = p.id AND d.revision_id = r.id
-		) AS vote ON true
-		WHERE p.id = $1 AND ` + proposalReader + ` ORDER BY vote.slot`
-	rows, err := s.db.Query(ctx, query, ref.ProposalID, ref.ActorID, nullableString(ref.RevisionID))
+	proposalTable := contentChangeProposals.AS("p")
+	itemTable := contentItems.AS("i")
+	proposalRevisionTable := contentChangeProposalRevisions.AS("r")
+	assignmentTable := contentChangeReviewAssignments.AS("a")
+	decisionTable := contentChangeReviewDecisions.AS("d")
+	votes := pg.SELECT(
+		assignmentTable.ReviewerID.AS("reviewer_id"),
+		assignmentTable.Slot.AS("slot"),
+		assignmentTable.Decision.AS("decision"),
+		assignmentTable.Reason.AS("reason"),
+		assignmentTable.DecidedAt.AS("decided_at"),
+	).
+		FROM(assignmentTable).
+		WHERE(assignmentTable.ProposalID.EQ(proposalTable.ID).
+			AND(assignmentTable.RevisionID.EQ(proposalRevisionTable.ID)).
+			AND(assignmentTable.RevokedAt.IS_NULL())).
+		UNION_ALL(pg.SELECT(
+			decisionTable.ReviewerID,
+			pg.CAST(sqlZero).AS_SMALLINT(),
+			decisionTable.Decision,
+			decisionTable.Reason,
+			decisionTable.CreatedAt,
+		).
+			FROM(decisionTable).
+			WHERE(decisionTable.ProposalID.EQ(proposalTable.ID).
+				AND(decisionTable.RevisionID.EQ(proposalRevisionTable.ID)))).AsTable("votes")
+	reviewerID := pg.StringColumn("reviewer_id")
+	slot := pg.IntegerColumn("slot")
+	decision := pg.StringColumn("decision")
+	reason := pg.StringColumn("reason")
+	decidedAt := pg.TimestampzColumn("decided_at")
+	voteTable := pg.LATERAL(pg.SELECT(
+		reviewerID.From(votes).AS("reviewer_id"), slot.From(votes).AS("slot"),
+		decision.From(votes).AS("decision"), reason.From(votes).AS("reason"),
+		decidedAt.From(votes).AS("decided_at"),
+	).FROM(votes)).AS("vote")
+
+	query := pg.SELECT(
+		proposalRevisionTable.ID,
+		proposalTable.Status.EQ(openProposalState).
+			AND(proposalRevisionTable.ID.EQ(proposalTable.HeadRevisionID)),
+		proposalRevisionTable.ReviewTopicID,
+		pg.COALESCE(proposalRevisionTable.ReviewVerifiedUntil.GT(statementTime), sqlFalse),
+		pg.StringColumn("reviewer_id").From(voteTable),
+		pg.IntegerColumn("slot").From(voteTable),
+		pg.StringColumn("decision").From(voteTable),
+		pg.StringColumn("reason").From(voteTable),
+		pg.TimestampzColumn("decided_at").From(voteTable),
+	).
+		FROM(proposalTable.
+			INNER_JOIN(itemTable, itemTable.ID.EQ(proposalTable.ContentItemID)).
+			LEFT_JOIN(proposalRevisionTable, proposalRevisionTable.ProposalID.EQ(proposalTable.ID).
+				AND(proposalRevisionTable.ID.EQ(pg.StringExp(pg.COALESCE(uuidParam(nullableString(ref.RevisionID)), proposalTable.HeadRevisionID))))).
+			LEFT_JOIN(voteTable, sqlTrue)).
+		WHERE(proposalTable.ID.EQ(uuidParam(ref.ProposalID)).
+			AND(proposalReader(proposalTable, itemTable, ref.ActorID))).
+		ORDER_BY(pg.IntegerColumn("slot").From(voteTable).ASC())
+	rows, err := jetQuery(ctx, s.db, query)
 	if err != nil {
 		return domain.ReviewRevisionStatus{}, err
 	}
