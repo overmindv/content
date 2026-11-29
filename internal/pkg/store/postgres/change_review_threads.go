@@ -14,8 +14,16 @@ import (
 func (s *ContentItemStore) CreateReviewThread(ctx context.Context, input domain.CreateReviewThreadInput) (domain.ReviewThread, error) {
 	return writeReview(ctx, s, input.ReviewActor, func(tx pgx.Tx, _ reviewScope) (domain.ReviewThread, error) {
 		var validLine bool
-		revision := pg.SELECT(pg.BoolExp(pg.CASE().WHEN(pg.CAST(valueParam(input.LineNumber)).AS_INTEGER().EQ(sqlZero)).THEN(sqlTrue).ELSE(pg.CAST(valueParam(input.LineNumber)).AS_INTEGER().BETWEEN(sqlOne, pg.OCTET_LENGTH(contentChangeProposalRevisions.Source).SUB(pg.OCTET_LENGTH(pg.REPLACE(contentChangeProposalRevisions.Source, pg.StringExp(pg.Func("chr", pg.RawInt("10"))), pg.NewEnumValue("")))).ADD(pg.IntExp(pg.CASE().WHEN(contentChangeProposalRevisions.Source.NOT_EQ(pg.NewEnumValue("")).
-			AND(pg.RIGHT(contentChangeProposalRevisions.Source, sqlOne).NOT_EQ(pg.StringExp(pg.Func("chr", pg.RawInt("10")))))).THEN(sqlOne).ELSE(sqlZero))))))).
+		source := contentChangeProposalRevisions.Source
+		lineFeed := pg.StringExp(pg.Func("chr", pg.RawInt("10")))
+		empty := pg.NewEnumValue("")
+		lineFeeds := pg.OCTET_LENGTH(source).SUB(pg.OCTET_LENGTH(pg.REPLACE(source, lineFeed, empty)))
+		lastLine := pg.IntExp(pg.CASE().
+			WHEN(source.NOT_EQ(empty).AND(pg.RIGHT(source, sqlOne).NOT_EQ(lineFeed))).
+			THEN(sqlOne).ELSE(sqlZero))
+		lineNumber := pg.Int32(input.LineNumber)
+		revision := pg.SELECT(pg.CASE().WHEN(lineNumber.EQ(sqlZero)).THEN(sqlTrue).
+			ELSE(lineNumber.BETWEEN(sqlOne, lineFeeds.ADD(lastLine)))).
 			FROM(contentChangeProposalRevisions).
 			WHERE(contentChangeProposalRevisions.ProposalID.EQ(uuidParam(input.ProposalID)).
 				AND(contentChangeProposalRevisions.ID.EQ(uuidParam(input.RevisionID))))
@@ -39,7 +47,7 @@ func (s *ContentItemStore) CreateReviewThread(ctx context.Context, input domain.
 			VALUES(
 				uuidParam(input.ProposalID),
 				uuidParam(input.RevisionID),
-				pg.CAST(valueParam(input.LineNumber)).AS_INTEGER(),
+				lineNumber,
 				uuidParam(input.ActorID),
 				pg.Text(input.Body),
 			).

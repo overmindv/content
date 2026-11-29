@@ -44,11 +44,7 @@ func (s *ContentItemStore) prepareMergeRevision(ctx context.Context, tx pgx.Tx, 
 	var fileIDs []string
 	assetTable := pg.SELECT(contentAssets.AssetID.AS("asset_id")).
 		FROM(contentAssets).
-		WHERE(contentAssets.ContentItemID.EQ(uuidParam(p.itemID)).
-			AND(uuidParam(nullableString(source.proposalID)).IS_NULL().
-				AND(contentAssets.RevisionID.EQ(uuidParam(source.revisionID))).
-				OR(contentAssets.ProposalID.EQ(uuidParam(nullableString(source.proposalID))).
-					AND(contentAssets.ProposalRevisionID.EQ(uuidParam(source.revisionID)))))).FETCH_FIRST(pg.Int(int64(validator.MaxAssets + 1))).ROWS_ONLY().AsTable("a")
+		WHERE(assetsAtRevision(p.itemID, source)).FETCH_FIRST(pg.Int(int64(validator.MaxAssets + 1))).ROWS_ONLY().AsTable("a")
 	listFiles := pg.SELECT(pg.COUNT(pg.STAR), pg.ArrayExp[pg.StringExpression](pg.CAST(pg.COALESCE(pg.CustomExpression(
 		pg.Token("array_agg("),
 		pg.Token("DISTINCT"),

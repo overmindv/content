@@ -22,6 +22,16 @@ type attachmentRevision struct {
 	proposalID string
 }
 
+func assetsAtRevision(itemID string, ref attachmentRevision) pg.BoolExpression {
+	assets := contentAssets
+	proposalID := uuidParam(nullableString(ref.proposalID))
+	revisionID := uuidParam(ref.revisionID)
+	material := proposalID.IS_NULL().AND(assets.RevisionID.EQ(revisionID))
+	proposal := assets.ProposalID.EQ(proposalID).AND(assets.ProposalRevisionID.EQ(revisionID))
+
+	return assets.ContentItemID.EQ(uuidParam(itemID)).AND(material.OR(proposal))
+}
+
 func (s *ContentItemStore) saveRevisionAttachments(ctx context.Context, tx pgx.Tx, itemID, actorID string, target, source attachmentRevision, set *domain.AttachmentSet) error {
 	if set != nil && len(set.Assets) == 0 || set == nil && source.revisionID == "" {
 		return nil
@@ -91,11 +101,7 @@ func (s *ContentItemStore) saveRevisionAttachments(ctx context.Context, tx pgx.T
 				contentAssets.Position,
 			).
 				FROM(contentAssets).
-				WHERE(contentAssets.ContentItemID.EQ(uuidParam(itemID)).
-					AND(uuidParam(nullableString(source.proposalID)).IS_NULL().
-						AND(contentAssets.RevisionID.EQ(uuidParam(source.revisionID))).
-						OR(contentAssets.ProposalID.EQ(uuidParam(nullableString(source.proposalID))).
-							AND(contentAssets.ProposalRevisionID.EQ(uuidParam(source.revisionID)))))).
+				WHERE(assetsAtRevision(itemID, source)).
 				ORDER_BY(contentAssets.Position.ASC(), contentAssets.ID.ASC()).FETCH_FIRST(pg.Int(int64(validator.MaxAssets + 1))).ROWS_ONLY())
 		tag, err := jetExec(ctx, tx, inherit)
 		if err != nil {
@@ -136,11 +142,7 @@ func (s *ContentItemStore) saveRevisionAttachments(ctx context.Context, tx pgx.T
 			),
 		).
 			FROM(contentAssets).
-			WHERE(contentAssets.ContentItemID.EQ(uuidParam(itemID)).
-				AND(uuidParam(nullableString(target.proposalID)).IS_NULL().
-					AND(contentAssets.RevisionID.EQ(uuidParam(target.revisionID))).
-					OR(contentAssets.ProposalID.EQ(uuidParam(nullableString(target.proposalID))).
-						AND(contentAssets.ProposalRevisionID.EQ(uuidParam(target.revisionID)))))))
+			WHERE(assetsAtRevision(itemID, target)))
 	_, err := jetExec(ctx, tx, queue)
 
 	return err

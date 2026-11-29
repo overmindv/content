@@ -25,11 +25,7 @@ func requireRevisionPhotos(ctx context.Context, tx pgx.Tx, itemID string, revisi
 	var count int
 	query := pg.SELECT(pg.COUNT(pg.DISTINCT(contentAssets.AssetID))).
 		FROM(contentAssets).
-		WHERE(contentAssets.ContentItemID.EQ(uuidParam(itemID)).
-			AND(uuidParam(nullableString(revision.proposalID)).IS_NULL().
-				AND(contentAssets.RevisionID.EQ(uuidParam(revision.revisionID))).
-				OR(contentAssets.ProposalID.EQ(uuidParam(nullableString(revision.proposalID))).
-					AND(contentAssets.ProposalRevisionID.EQ(uuidParam(revision.revisionID))))).
+		WHERE(assetsAtRevision(itemID, revision).
 			AND(contentAssets.Kind.EQ(pg.NewEnumValue("image"))).
 			AND(contentAssets.AssetID.EQ(pg.ANY(uuidArray(ids)))))
 	if err := jetQueryRow(ctx, tx, query).Scan(&count); err != nil {

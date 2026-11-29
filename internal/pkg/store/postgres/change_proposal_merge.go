@@ -263,11 +263,7 @@ func createMergedRevision(ctx context.Context, tx pgx.Tx, input domain.MergeChan
 			contentAssets.Position,
 		).
 			FROM(contentAssets).
-			WHERE(contentAssets.ContentItemID.EQ(uuidParam(p.itemID)).
-				AND(uuidParam(nullableString(source.attachments.proposalID)).IS_NULL().
-					AND(contentAssets.RevisionID.EQ(uuidParam(source.attachments.revisionID))).
-					OR(contentAssets.ProposalID.EQ(uuidParam(nullableString(source.attachments.proposalID))).
-						AND(contentAssets.ProposalRevisionID.EQ(uuidParam(source.attachments.revisionID)))))).
+			WHERE(assetsAtRevision(p.itemID, source.attachments)).
 			ORDER_BY(contentAssets.Position.ASC(), contentAssets.ID.ASC()).FETCH_FIRST(pg.Int(int64(validator.MaxAssets))).ROWS_ONLY())
 	if _, err := jetExec(ctx, tx, copyAssets); err != nil {
 		return err
