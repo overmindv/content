@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/overmindv/content/internal/pkg/domain"
 	"github.com/overmindv/content/internal/pkg/validator"
@@ -21,10 +22,13 @@ func requireRevisionPhotos(ctx context.Context, tx pgx.Tx, itemID string, revisi
 	if len(ids) == 0 {
 		return nil
 	}
-	const query = `SELECT count(DISTINCT asset_id)` + mergeAttachmentSource +
-		` AND kind = 'image' AND asset_id = ANY ($4::uuid[])`
 	var count int
-	if err := tx.QueryRow(ctx, query, itemID, revision.revisionID, nullableString(revision.proposalID), ids).Scan(&count); err != nil {
+	query := pg.SELECT(pg.COUNT(pg.DISTINCT(contentAssets.AssetID))).
+		FROM(contentAssets).
+		WHERE(assetsAtRevision(itemID, revision).
+			AND(contentAssets.Kind.EQ(pg.NewEnumValue("image"))).
+			AND(contentAssets.AssetID.EQ(pg.ANY(uuidArray(ids)))))
+	if err := jetQueryRow(ctx, tx, query).Scan(&count); err != nil {
 		return err
 	}
 	if count != len(ids) {

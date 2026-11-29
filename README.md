@@ -109,14 +109,40 @@ make run
 Подробные примеры лежат в [docs/endpoints.md](github.com/overmindv/content/docs/endpoints.md).
 
 
-## Jet: общая конвенция OVM-341
+## Jet в хранилище Content
 
-Jet закреплён в `go.mod` на `v2.15.0`; CLI объявлен через `tool` и запускается
-командой `go tool jet`. Это сохраняет версию при `go mod tidy` до переноса SQL.
-Перевод repository на сгенерированные таблицы выполняется отдельно в OVM-349.
-Модели читаются из live-схемы БД владельца после миграций, коммитятся и не
-редактируются вручную. Целевой каталог: `internal/adapter/postgres/generated`.
-Сервисный `make jet-generate` и drift gate добавляются при переносе SQL;
-в OVM-341 рабочий эталон генерации и `make jet-check` реализованы в Parker.
+Jet и CLI закреплены в `go.mod` на `v2.15.0`. Генератор читает live-схему
+PostgreSQL после миграций `migrations/schema`. Content использует PostgreSQL 18
+в CI и в выделенной локальной базе для генерации.
 
-Порядок генерации и проверки дрейфа: [конвенция Jet](https://github.com/overmindv/docs/blob/main/architecture/jet-generation.md).
+```bash
+make jet-db
+export JET_DATABASE_DSN='postgres://content_jet_test@127.0.0.1:55448/content_jet_test?sslmode=disable'
+make jet-generate
+make jet-check
+```
+
+`make jet-db` поднимает отдельный Compose-сервис на loopback и применяет только
+миграции схемы. `JET_DATABASE_DSN` задаёт подключение для чтения схемы в командах
+генерации и проверки. Оба сценария используют временный каталог, проверяют
+целевой путь и защищают посторонние файлы и симлинки. `jet-check` сравнивает
+результат с текущими моделями. При необходимости можно указать `JET_SCHEMA`
+(по умолчанию `public`) и `JET_OUTPUT_DIR` для проверки отдельного каталога.
+
+Сгенерированные модели и таблицы лежат в `internal/adapter/postgres/generated`.
+Путь не зависит от имени БД. После изменения миграций запусти генерацию и
+`make jet-check`, затем закоммить результат генерации. CI проверяет расхождения
+на базе, мигрированной из репозитория.
+
+Запросы используют таблицы с `FromSchema("")`, чтобы сохранить поиск через
+`search_path`. Jet собирает SQL и параметры. Запросы выполняет pgx с
+существующим порядком `Scan`, транзакциями и блокировками. Фиксированные части
+предикатов частичных индексов остаются SQL-литералами.
+
+Узкие PostgreSQL-выражения используют `pg.Func`, `pg.CustomExpression` или
+типизированные `pg.Raw*`. Среди них `ILIKE`, скалярные и массивные подзапросы,
+агрегаты с `DISTINCT / ORDER BY`, интервалы и приведения UUID, массивов и JSONB.
+Параметры передаются драйверу отдельно от SQL. В backfill сохраняются
+служебные команды `SET LOCAL` для таймаутов транзакции.
+
+[Общая конвенция Jet](https://github.com/overmindv/docs/blob/main/architecture/jet-generation.md)

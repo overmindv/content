@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/overmindv/content/internal/pkg/domain"
@@ -21,6 +22,16 @@ type attachmentRevision struct {
 	proposalID string
 }
 
+func assetsAtRevision(itemID string, ref attachmentRevision) pg.BoolExpression {
+	assets := contentAssets
+	proposalID := uuidParam(nullableString(ref.proposalID))
+	revisionID := uuidParam(ref.revisionID)
+	material := proposalID.IS_NULL().AND(assets.RevisionID.EQ(revisionID))
+	proposal := assets.ProposalID.EQ(proposalID).AND(assets.ProposalRevisionID.EQ(revisionID))
+
+	return assets.ContentItemID.EQ(uuidParam(itemID)).AND(material.OR(proposal))
+}
+
 func (s *ContentItemStore) saveRevisionAttachments(ctx context.Context, tx pgx.Tx, itemID, actorID string, target, source attachmentRevision, set *domain.AttachmentSet) error {
 	if set != nil && len(set.Assets) == 0 || set == nil && source.revisionID == "" {
 		return nil
@@ -33,29 +44,66 @@ func (s *ContentItemStore) saveRevisionAttachments(ctx context.Context, tx pgx.T
 	}
 	var inherited string
 	if set != nil {
-		const insert = `
-			INSERT INTO content_assets (id, content_item_id, revision_id, proposal_id, proposal_revision_id, asset_id, kind, title, position)
-			VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8)`
 		if err := validator.ValidateAssetCount(len(set.Assets)); err != nil {
 			return err
 		}
 		batch := &pgx.Batch{}
 		for _, asset := range set.Assets {
-			batch.Queue(insert, itemID, materialRevision, nullableString(target.proposalID), proposalRevision,
-				asset.AssetID, asset.Kind, asset.Title, asset.Position)
+			insert := contentAssets.INSERT(
+				contentAssets.ID,
+				contentAssets.ContentItemID,
+				contentAssets.RevisionID,
+				contentAssets.ProposalID,
+				contentAssets.ProposalRevisionID,
+				contentAssets.AssetID,
+				contentAssets.Kind,
+				contentAssets.Title,
+				contentAssets.Position,
+			).
+				VALUES(
+					randomUUID,
+					uuidParam(itemID),
+					uuidParam(materialRevision),
+					uuidParam(nullableString(target.proposalID)),
+					uuidParam(proposalRevision),
+					uuidParam(asset.AssetID),
+					pg.Text(string(asset.Kind)),
+					pg.Text(asset.Title),
+					pg.CAST(valueParam(asset.Position)).AS_INTEGER(),
+				)
+			query, args := insert.Sql()
+			batch.Queue(query, args...)
 		}
 		if err := tx.SendBatch(ctx, batch).Close(); err != nil {
 			return err
 		}
 	} else {
-		const inherit = `
-			INSERT INTO content_assets (id, content_item_id, revision_id, proposal_id, proposal_revision_id, asset_id, kind, title, position)
-			SELECT gen_random_uuid(), $1, $2, $3, $4, asset_id, kind, title, position
-			FROM content_assets WHERE content_item_id = $1
-			  AND (($6::uuid IS NULL AND revision_id = $5) OR (proposal_id = $6 AND proposal_revision_id = $5))
-			ORDER BY position, id LIMIT $7`
-		tag, err := tx.Exec(ctx, inherit, itemID, materialRevision, nullableString(target.proposalID), proposalRevision,
-			source.revisionID, nullableString(source.proposalID), validator.MaxAssets+1)
+		inherit := contentAssets.INSERT(
+			contentAssets.ID,
+			contentAssets.ContentItemID,
+			contentAssets.RevisionID,
+			contentAssets.ProposalID,
+			contentAssets.ProposalRevisionID,
+			contentAssets.AssetID,
+			contentAssets.Kind,
+			contentAssets.Title,
+			contentAssets.Position,
+		).
+			QUERY(pg.SELECT(
+				randomUUID,
+				uuidParam(itemID),
+				uuidParam(materialRevision),
+				uuidParam(nullableString(target.proposalID)),
+				uuidParam(proposalRevision),
+				contentAssets.AssetID,
+				contentAssets.Kind,
+				contentAssets.Title,
+				contentAssets.Position,
+			).
+				FROM(contentAssets).
+				WHERE(assetsAtRevision(itemID, source)).
+				ORDER_BY(contentAssets.Position.ASC(), contentAssets.ID.ASC()).FETCH_FIRST(pg.Int(int64(validator.MaxAssets + 1))).ROWS_ONLY())
+		tag, err := jetExec(ctx, tx, inherit)
 		if err != nil {
 			return err
 		}
@@ -70,13 +118,32 @@ func (s *ContentItemStore) saveRevisionAttachments(ctx context.Context, tx pgx.T
 	if !s.manageAttachments {
 		return nil
 	}
-	const queue = `
-		INSERT INTO content_media_bindings (revision_id, material_id, proposal_id, actor_user_id, inherit_from_revision_id, file_ids)
-		SELECT $2, $1, $3, $4, $5, array_agg(DISTINCT asset_id ORDER BY asset_id)
-		FROM content_assets WHERE content_item_id = $1
-		  AND (($3::uuid IS NULL AND revision_id = $2) OR (proposal_id = $3 AND proposal_revision_id = $2))
-		HAVING count(*) > 0`
-	_, err := tx.Exec(ctx, queue, itemID, target.revisionID, nullableString(target.proposalID), actorID, nullableString(inherited))
+	queue := contentMediaBindings.INSERT(
+		contentMediaBindings.RevisionID,
+		contentMediaBindings.MaterialID,
+		contentMediaBindings.ProposalID,
+		contentMediaBindings.ActorUserID,
+		contentMediaBindings.InheritFromRevisionID,
+		contentMediaBindings.FileIds,
+	).
+		QUERY(pg.SELECT(
+			uuidParam(target.revisionID),
+			uuidParam(itemID),
+			uuidParam(nullableString(target.proposalID)),
+			uuidParam(actorID),
+			uuidParam(nullableString(inherited)),
+			pg.CustomExpression(
+				pg.Token("array_agg("),
+				pg.Token("DISTINCT"),
+				contentAssets.AssetID,
+				pg.Token("ORDER BY"),
+				contentAssets.AssetID,
+				pg.Token(")"),
+			),
+		).
+			FROM(contentAssets).
+			WHERE(assetsAtRevision(itemID, target)))
+	_, err := jetExec(ctx, tx, queue)
 
 	return err
 }
@@ -85,15 +152,18 @@ func (s *ContentItemStore) requireAttachmentBindings(ctx context.Context, tx pgx
 	if !s.manageAttachments {
 		return nil
 	}
-	const query = `
-		SELECT NOT EXISTS (
-		    SELECT 1 FROM content_assets WHERE content_item_id = $1 AND revision_id = $2
-		) OR EXISTS (
-		    SELECT 1 FROM content_media_bindings
-		    WHERE revision_id = $2 AND material_id = $1 AND desired_version = 1 AND applied_version = 1
-		)`
 	var ready bool
-	if err := tx.QueryRow(ctx, query, itemID, revisionID).Scan(&ready); err != nil {
+	query := pg.SELECT(pg.NOT(pg.EXISTS(pg.SELECT(sqlOne).
+		FROM(contentAssets).
+		WHERE(contentAssets.ContentItemID.EQ(uuidParam(itemID)).
+			AND(contentAssets.RevisionID.EQ(uuidParam(revisionID)))))).
+		OR(pg.EXISTS(pg.SELECT(sqlOne).
+			FROM(contentMediaBindings).
+			WHERE(contentMediaBindings.RevisionID.EQ(uuidParam(revisionID)).
+				AND(contentMediaBindings.MaterialID.EQ(uuidParam(itemID))).
+				AND(contentMediaBindings.DesiredVersion.EQ(sqlOne)).
+				AND(contentMediaBindings.AppliedVersion.EQ(sqlOne))))))
+	if err := jetQueryRow(ctx, tx, query).Scan(&ready); err != nil {
 		return err
 	}
 	if !ready {
@@ -107,44 +177,79 @@ func (s *ContentItemStore) retireAttachmentBindings(ctx context.Context, tx pgx.
 	if !s.manageAttachments {
 		return nil
 	}
-	query := `
-		UPDATE content_media_bindings SET desired_version = 2, file_ids = '{}',
-		    inherit_from_revision_id = NULL, lease_token = NULL, attempts = 0, next_attempt_at = statement_timestamp()
-		WHERE desired_version = 1 AND `
+	binding := contentMediaBindings
+	owner := binding.MaterialID
 	if proposal {
-		query += `proposal_id = $1`
-	} else {
-		query += `material_id = $1`
+		owner = binding.ProposalID
 	}
-	_, err := tx.Exec(ctx, query, id)
+	stmt := binding.UPDATE(
+		binding.DesiredVersion,
+		binding.FileIds,
+		binding.InheritFromRevisionID,
+		binding.LeaseToken,
+		binding.Attempts,
+		binding.NextAttemptAt,
+	).
+		SET(sqlTwo, pg.NewEnumValue("{}"), pg.NULL, pg.NULL, sqlZero, statementTime).
+		WHERE(binding.DesiredVersion.EQ(sqlOne).AND(owner.EQ(uuidParam(id))))
+	_, err := jetExec(ctx, tx, stmt)
 
 	return err
 }
 
 func (s *ContentItemStore) ClaimMediaBinding(ctx context.Context) (domain.MediaBinding, bool, error) {
-	const query = `
-		WITH expired AS (
-		    SELECT proposal_id FROM content_proposal_merge_candidates
-		    WHERE expires_at <= statement_timestamp()
-		    ORDER BY expires_at, proposal_id LIMIT 1 FOR UPDATE SKIP LOCKED
-		), removed AS (
-		    DELETE FROM content_proposal_merge_candidates AS c USING expired
-		    WHERE c.proposal_id = expired.proposal_id RETURNING c.revision_id
-		), retired AS (` + retireCandidateBindingSQL + ` RETURNING b.revision_id
-		), due AS (
-		    SELECT revision_id FROM content_media_bindings
-		    WHERE applied_version < desired_version AND next_attempt_at <= statement_timestamp()
-		      AND revision_id NOT IN (SELECT revision_id FROM retired)
-		    ORDER BY next_attempt_at, revision_id LIMIT 1 FOR UPDATE SKIP LOCKED
-		)
-		UPDATE content_media_bindings AS b SET lease_token = $1,
-		  next_attempt_at = statement_timestamp() + INTERVAL '10 seconds', attempts = LEAST(attempts, 1000000) + 1
-		FROM due WHERE b.revision_id = due.revision_id
-		RETURNING b.material_id, b.revision_id, b.actor_user_id, b.file_ids::text[], b.inherit_from_revision_id,
-		          b.desired_version, b.lease_token, b.attempts`
 	var b domain.MediaBinding
 	var parent *string
-	err := s.db.QueryRow(ctx, query, uuid.NewString()).Scan(&b.MaterialID, &b.RevisionID, &b.ActorID, &b.FileIDs,
+	expiredCTE := pg.CTE("expired", pg.StringColumn("proposal_id")).AS(pg.SELECT(contentProposalMergeCandidates.ProposalID).
+		FROM(contentProposalMergeCandidates).
+		WHERE(contentProposalMergeCandidates.ExpiresAt.LT_EQ(statementTime)).
+		ORDER_BY(contentProposalMergeCandidates.ExpiresAt.ASC(), contentProposalMergeCandidates.ProposalID.ASC()).LIMIT(1).FOR(pg.UPDATE().SKIP_LOCKED()))
+	candidateTable := contentProposalMergeCandidates.AS("c")
+	removedCTE := pg.CTE("removed", pg.StringColumn("revision_id")).AS(candidateTable.DELETE().
+		USING(expiredCTE).
+		WHERE(candidateTable.ProposalID.EQ(pg.StringColumn("proposal_id").From(expiredCTE))).
+		RETURNING(candidateTable.RevisionID))
+	bindingTable := contentMediaBindings.AS("b")
+	retiredCTE := pg.CTE("retired", pg.StringColumn("revision_id")).AS(bindingTable.UPDATE(
+		bindingTable.DesiredVersion,
+		bindingTable.FileIds,
+		bindingTable.InheritFromRevisionID,
+		bindingTable.LeaseToken,
+		bindingTable.Attempts,
+		bindingTable.NextAttemptAt,
+	).
+		SET(sqlTwo, pg.NewEnumValue("{}"), pg.NULL, pg.NULL, sqlZero, statementTime).
+		FROM(removedCTE).
+		WHERE(bindingTable.RevisionID.EQ(pg.StringColumn("revision_id").From(removedCTE)).
+			AND(bindingTable.DesiredVersion.EQ(sqlOne))).
+		RETURNING(bindingTable.RevisionID))
+	dueCTE := pg.CTE("due", pg.StringColumn("revision_id")).AS(pg.SELECT(contentMediaBindings.RevisionID).
+		FROM(contentMediaBindings).
+		WHERE(contentMediaBindings.AppliedVersion.LT(contentMediaBindings.DesiredVersion).
+			AND(contentMediaBindings.NextAttemptAt.LT_EQ(statementTime)).
+			AND(pg.NOT(contentMediaBindings.RevisionID.IN(pg.SELECT(pg.StringColumn("revision_id").From(retiredCTE)).
+				FROM(retiredCTE))))).
+		ORDER_BY(contentMediaBindings.NextAttemptAt.ASC(), contentMediaBindings.RevisionID.ASC()).LIMIT(1).FOR(pg.UPDATE().SKIP_LOCKED()))
+	bindingTable2 := contentMediaBindings.AS("b")
+	query := pg.WITH(expiredCTE, removedCTE, retiredCTE, dueCTE)(bindingTable2.UPDATE(bindingTable2.LeaseToken, bindingTable2.NextAttemptAt, bindingTable2.Attempts).
+		SET(
+			uuidParam(uuid.NewString()),
+			statementTimeAfter(10),
+			pg.IntExp(pg.LEAST(bindingTable2.Attempts, pg.RawInt("1000000"))).ADD(sqlOne),
+		).
+		FROM(dueCTE).
+		WHERE(bindingTable2.RevisionID.EQ(pg.StringColumn("revision_id").From(dueCTE))).
+		RETURNING(
+			bindingTable2.MaterialID,
+			bindingTable2.RevisionID,
+			bindingTable2.ActorUserID,
+			pg.ArrayExp[pg.StringExpression](pg.CAST(bindingTable2.FileIds).AS("text[]")),
+			bindingTable2.InheritFromRevisionID,
+			bindingTable2.DesiredVersion,
+			bindingTable2.LeaseToken,
+			bindingTable2.Attempts,
+		))
+	err := jetQueryRow(ctx, s.db, query).Scan(&b.MaterialID, &b.RevisionID, &b.ActorID, &b.FileIDs,
 		&parent, &b.Version, &b.Token, &b.Attempts)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.MediaBinding{}, false, nil
@@ -158,12 +263,16 @@ func (s *ContentItemStore) ClaimMediaBinding(ctx context.Context) (domain.MediaB
 }
 
 func (s *ContentItemStore) FinishMediaBinding(ctx context.Context, b domain.MediaBinding, retryAfter time.Duration) error {
-	const query = `
-		UPDATE content_media_bindings SET lease_token = NULL,
-		    applied_version = CASE WHEN $4::integer = 0 THEN desired_version ELSE applied_version END,
-		    next_attempt_at = statement_timestamp() + ($4::integer * INTERVAL '1 second')
-		WHERE revision_id = $1 AND lease_token = $2 AND desired_version = $3`
-	_, err := s.db.Exec(ctx, query, b.RevisionID, b.Token, b.Version, int(retryAfter/time.Second))
+	query := contentMediaBindings.UPDATE(contentMediaBindings.LeaseToken, contentMediaBindings.AppliedVersion, contentMediaBindings.NextAttemptAt).
+		SET(
+			pg.NULL,
+			pg.CASE().WHEN(pg.CAST(valueParam(int(retryAfter/time.Second))).AS_INTEGER().EQ(sqlZero)).THEN(contentMediaBindings.DesiredVersion).ELSE(contentMediaBindings.AppliedVersion),
+			statementTimeAfter(int(retryAfter/time.Second)),
+		).
+		WHERE(contentMediaBindings.RevisionID.EQ(uuidParam(b.RevisionID)).
+			AND(contentMediaBindings.LeaseToken.EQ(uuidParam(b.Token))).
+			AND(contentMediaBindings.DesiredVersion.EQ(pg.CAST(valueParam(b.Version)).AS_SMALLINT())))
+	_, err := jetExec(ctx, s.db, query)
 
 	return err
 }

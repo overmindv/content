@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/overmindv/content/internal/pkg/domain"
 	"github.com/overmindv/content/internal/pkg/service"
@@ -113,8 +114,10 @@ func checkMergeBase(p proposalMerge, item lockedContentItem) error {
 
 func lockProposalMerge(ctx context.Context, tx pgx.Tx, input domain.MergeChangeProposalInput) (proposalMerge, lockedContentItem, error) {
 	var p proposalMerge
-	err := tx.QueryRow(ctx, `SELECT content_item_id FROM content_change_proposals WHERE id = $1`,
-		input.ProposalID).Scan(&p.itemID)
+	stmt := pg.SELECT(contentChangeProposals.ContentItemID).
+		FROM(contentChangeProposals).
+		WHERE(contentChangeProposals.ID.EQ(uuidParam(input.ProposalID)))
+	err := jetQueryRow(ctx, tx, stmt).Scan(&p.itemID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, lockedContentItem{}, service.ErrProposalNotFound
 	}
@@ -129,12 +132,22 @@ func lockProposalMerge(ctx context.Context, tx pgx.Tx, input domain.MergeChangeP
 	if err != nil {
 		return p, lockedContentItem{}, err
 	}
-	const query = `
-		SELECT p.status, p.head_revision_id, COALESCE(r.base_revision_id, p.base_revision_id), p.author_id, p.merged_revision_id, p.initial_publication
-		FROM content_change_proposals p
-		JOIN content_change_proposal_revisions r ON r.proposal_id = p.id AND r.id = p.head_revision_id
-		WHERE p.id = $1 AND p.content_item_id = $2 FOR UPDATE OF p`
-	err = tx.QueryRow(ctx, query, input.ProposalID, p.itemID).Scan(&p.status, &p.headID, &p.baseID, &p.authorID, &p.mergedID, &p.initial)
+	proposalTable := contentChangeProposals.AS("p")
+	proposalRevisionTable := contentChangeProposalRevisions.AS("r")
+	query := pg.SELECT(
+		proposalTable.Status,
+		proposalTable.HeadRevisionID,
+		pg.COALESCE(proposalRevisionTable.BaseRevisionID, proposalTable.BaseRevisionID),
+		proposalTable.AuthorID,
+		proposalTable.MergedRevisionID,
+		proposalTable.InitialPublication,
+	).
+		FROM(proposalTable.
+			INNER_JOIN(proposalRevisionTable, proposalRevisionTable.ProposalID.EQ(proposalTable.ID).
+				AND(proposalRevisionTable.ID.EQ(proposalTable.HeadRevisionID)))).
+		WHERE(proposalTable.ID.EQ(uuidParam(input.ProposalID)).
+			AND(proposalTable.ContentItemID.EQ(uuidParam(p.itemID)))).FOR(pg.UPDATE().OF(proposalTable))
+	err = jetQueryRow(ctx, tx, query).Scan(&p.status, &p.headID, &p.baseID, &p.authorID, &p.mergedID, &p.initial)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = service.ErrProposalNotFound
 	}
@@ -143,17 +156,31 @@ func lockProposalMerge(ctx context.Context, tx pgx.Tx, input domain.MergeChangeP
 }
 
 func loadMergeSource(ctx context.Context, tx pgx.Tx, proposalID string, proposal proposalMerge) (mergeSource, error) {
-	const query = `
-		SELECT CASE WHEN octet_length(r.source) <= $4 THEN r.source END, r.message, r.attachments_snapshot,
-		       (SELECT t.topic_id FROM content_item_topics t WHERE t.content_item_id = $3 AND t.topic_id = r.review_topic_id),
-		       COALESCE(r.review_verified_until > statement_timestamp(), false),
-		       EXISTS (SELECT 1 FROM content_change_review_threads t
-		               WHERE t.proposal_id = $1 AND t.revision_id = $2 AND t.resolved_at IS NULL)
-		FROM content_change_proposal_revisions r WHERE r.proposal_id = $1 AND r.id = $2`
 	var result mergeSource
 	var text, topicID *string
 	var snapshot, verified, unresolved bool
-	if err := tx.QueryRow(ctx, query, proposalID, proposal.headID, proposal.itemID, validator.MaxSourceBytes).
+	proposalRevisionTable := contentChangeProposalRevisions.AS("r")
+	topicTable := contentItemTopics.AS("t")
+	topicTable2 := contentChangeReviewThreads.AS("t")
+	query := pg.SELECT(
+		pg.CASE().WHEN(pg.OCTET_LENGTH(proposalRevisionTable.Source).LT_EQ(pg.CAST(valueParam(validator.MaxSourceBytes)).AS_INTEGER())).THEN(proposalRevisionTable.Source),
+		proposalRevisionTable.Message,
+		proposalRevisionTable.AttachmentsSnapshot,
+		scalar(pg.SELECT(topicTable.TopicID).
+			FROM(topicTable).
+			WHERE(topicTable.ContentItemID.EQ(uuidParam(proposal.itemID)).
+				AND(topicTable.TopicID.EQ(proposalRevisionTable.ReviewTopicID)))),
+		pg.COALESCE(proposalRevisionTable.ReviewVerifiedUntil.GT(statementTime), sqlFalse),
+		pg.EXISTS(pg.SELECT(sqlOne).
+			FROM(topicTable2).
+			WHERE(topicTable2.ProposalID.EQ(uuidParam(proposalID)).
+				AND(topicTable2.RevisionID.EQ(uuidParam(proposal.headID))).
+				AND(topicTable2.ResolvedAt.IS_NULL()))),
+	).
+		FROM(proposalRevisionTable).
+		WHERE(proposalRevisionTable.ProposalID.EQ(uuidParam(proposalID)).
+			AND(proposalRevisionTable.ID.EQ(uuidParam(proposal.headID))))
+	if err := jetQueryRow(ctx, tx, query).
 		Scan(&text, &result.message, &snapshot, &topicID, &verified, &unresolved); err != nil {
 		return result, err
 	}
@@ -190,24 +217,55 @@ func loadMergeSource(ctx context.Context, tx pgx.Tx, proposalID string, proposal
 	return result, nil
 }
 
-const mergeAttachmentSource = ` FROM content_assets WHERE content_item_id = $1
-	AND (($3::uuid IS NULL AND revision_id = $2) OR (proposal_id = $3 AND proposal_revision_id = $2))`
-
 func createMergedRevision(ctx context.Context, tx pgx.Tx, input domain.MergeChangeProposalInput,
 	p proposalMerge, source mergeSource, revisionID string) error {
-	const insertRevision = `
-		INSERT INTO content_revisions (id, content_item_id, revision, format, source, source_hash, message, created_by)
-		VALUES ($1, $2, (SELECT COALESCE(MAX(revision), 0) + 1 FROM content_revisions WHERE content_item_id = $2),
-		        'markdown', $3, $4, $5, $6)`
-	if _, err := tx.Exec(ctx, insertRevision, revisionID, p.itemID, source.text, hashSource(source.text), source.message, p.authorID); err != nil {
+	insertRevision := contentRevisions.INSERT(
+		contentRevisions.ID,
+		contentRevisions.ContentItemID,
+		contentRevisions.Revision,
+		contentRevisions.Format,
+		contentRevisions.Source,
+		contentRevisions.SourceHash,
+		contentRevisions.Message,
+		contentRevisions.CreatedBy,
+	).
+		VALUES(
+			uuidParam(revisionID),
+			uuidParam(p.itemID),
+			scalar(pg.SELECT(pg.IntExp(pg.COALESCE(pg.MAXi(contentRevisions.Revision), sqlZero)).ADD(sqlOne)).
+				FROM(contentRevisions).
+				WHERE(contentRevisions.ContentItemID.EQ(uuidParam(p.itemID)))),
+			pg.NewEnumValue("markdown"),
+			pg.Text(source.text),
+			pg.CAST(valueParam(hashSource(source.text))).AS_TEXT(),
+			pg.Text(source.message),
+			uuidParam(p.authorID),
+		)
+	if _, err := jetExec(ctx, tx, insertRevision); err != nil {
 		return err
 	}
-	const copyAssets = `
-		INSERT INTO content_assets (id, content_item_id, revision_id, asset_id, kind, title, position)
-		SELECT gen_random_uuid(), $1, $4, asset_id, kind, title, position` + mergeAttachmentSource + `
-		ORDER BY position, id LIMIT $5`
-	if _, err := tx.Exec(ctx, copyAssets, p.itemID, source.attachments.revisionID, nullableString(source.attachments.proposalID),
-		revisionID, validator.MaxAssets); err != nil {
+	copyAssets := contentAssets.INSERT(
+		contentAssets.ID,
+		contentAssets.ContentItemID,
+		contentAssets.RevisionID,
+		contentAssets.AssetID,
+		contentAssets.Kind,
+		contentAssets.Title,
+		contentAssets.Position,
+	).
+		QUERY(pg.SELECT(
+			randomUUID,
+			uuidParam(p.itemID),
+			uuidParam(revisionID),
+			contentAssets.AssetID,
+			contentAssets.Kind,
+			contentAssets.Title,
+			contentAssets.Position,
+		).
+			FROM(contentAssets).
+			WHERE(assetsAtRevision(p.itemID, source.attachments)).
+			ORDER_BY(contentAssets.Position.ASC(), contentAssets.ID.ASC()).FETCH_FIRST(pg.Int(int64(validator.MaxAssets))).ROWS_ONLY())
+	if _, err := jetExec(ctx, tx, copyAssets); err != nil {
 		return err
 	}
 
@@ -219,13 +277,15 @@ func (s *ContentItemStore) publishMergedRevision(ctx context.Context, tx pgx.Tx,
 	if err := s.retireAttachmentBindings(ctx, tx, input.ProposalID, true); err != nil {
 		return err
 	}
-	const markMerged = `
-		UPDATE content_change_proposals SET status = 'merged', merged_revision_id = $2, closed_at = statement_timestamp()
-		WHERE id = $1 AND EXISTS (
-		    SELECT 1 FROM content_change_proposal_revisions
-		    WHERE proposal_id = $1 AND id = $3 AND review_verified_until > statement_timestamp()
-		)`
-	tag, err := tx.Exec(ctx, markMerged, input.ProposalID, revisionID, p.headID)
+	markMerged := contentChangeProposals.UPDATE(contentChangeProposals.Status, contentChangeProposals.MergedRevisionID, contentChangeProposals.ClosedAt).
+		SET(mergedProposalState, uuidParam(revisionID), statementTime).
+		WHERE(contentChangeProposals.ID.EQ(uuidParam(input.ProposalID)).
+			AND(pg.EXISTS(pg.SELECT(sqlOne).
+				FROM(contentChangeProposalRevisions).
+				WHERE(contentChangeProposalRevisions.ProposalID.EQ(uuidParam(input.ProposalID)).
+					AND(contentChangeProposalRevisions.ID.EQ(uuidParam(p.headID))).
+					AND(contentChangeProposalRevisions.ReviewVerifiedUntil.GT(statementTime))))))
+	tag, err := jetExec(ctx, tx, markMerged)
 	if err != nil {
 		return err
 	}
@@ -235,12 +295,24 @@ func (s *ContentItemStore) publishMergedRevision(ctx context.Context, tx pgx.Tx,
 	if err = cancelReviewCheck(ctx, tx, input.ProposalID, p.headID); err != nil {
 		return err
 	}
-	const publish = `
-		UPDATE content_items SET status = 'published', published_revision_id = $2,
-		    current_revision_id = CASE WHEN current_revision_id = published_revision_id THEN $2 ELSE current_revision_id END,
-		    published_at = statement_timestamp(), updated_at = statement_timestamp(), updated_by = $3
-		WHERE id = $1`
-	if _, err := tx.Exec(ctx, publish, p.itemID, revisionID, input.ActorID); err != nil {
+	publish := contentItems.UPDATE(
+		contentItems.Status,
+		contentItems.PublishedRevisionID,
+		contentItems.CurrentRevisionID,
+		contentItems.PublishedAt,
+		contentItems.UpdatedAt,
+		contentItems.UpdatedBy,
+	).
+		SET(
+			publishedState,
+			uuidParam(revisionID),
+			pg.CASE().WHEN(contentItems.CurrentRevisionID.EQ(contentItems.PublishedRevisionID)).THEN(uuidParam(revisionID)).ELSE(contentItems.CurrentRevisionID),
+			statementTime,
+			statementTime,
+			uuidParam(input.ActorID),
+		).
+		WHERE(contentItems.ID.EQ(uuidParam(p.itemID)))
+	if _, err := jetExec(ctx, tx, publish); err != nil {
 		return err
 	}
 

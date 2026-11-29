@@ -5,20 +5,29 @@ import (
 	"errors"
 	"fmt"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/overmindv/content/internal/pkg/domain"
 	"github.com/overmindv/content/internal/pkg/service"
 )
 
 func (s *ContentItemStore) CheckPublishedAttachment(ctx context.Context, ref domain.PublishedAttachmentRef) error {
-	const query = `
-		SELECT 1 FROM content_items i
-		JOIN content_revisions r ON r.id = i.published_revision_id AND r.content_item_id = i.id
-		JOIN content_assets a ON a.content_item_id = i.id AND a.revision_id = r.id
-		WHERE i.id = $1 AND i.status = 'published' AND NOT i.moderation_hidden AND r.id = $2 AND a.asset_id = $3
-		LIMIT 1`
 	var match int
-	err := s.db.QueryRow(ctx, query, ref.MaterialID, ref.RevisionID, ref.FileID).Scan(&match)
+	itemTable := contentItems.AS("i")
+	revisionTable := contentRevisions.AS("r")
+	assetTable := contentAssets.AS("a")
+	query := pg.SELECT(sqlOne).
+		FROM(itemTable.
+			INNER_JOIN(revisionTable, revisionTable.ID.EQ(itemTable.PublishedRevisionID).
+				AND(revisionTable.ContentItemID.EQ(itemTable.ID))).
+			INNER_JOIN(assetTable, assetTable.ContentItemID.EQ(itemTable.ID).
+				AND(assetTable.RevisionID.EQ(revisionTable.ID)))).
+		WHERE(itemTable.ID.EQ(uuidParam(ref.MaterialID)).
+			AND(itemTable.Status.EQ(publishedState)).
+			AND(pg.NOT(itemTable.ModerationHidden)).
+			AND(revisionTable.ID.EQ(uuidParam(ref.RevisionID))).
+			AND(assetTable.AssetID.EQ(uuidParam(ref.FileID)))).LIMIT(1)
+	err := jetQueryRow(ctx, s.db, query).Scan(&match)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return service.ErrNotFound

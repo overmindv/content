@@ -109,6 +109,22 @@ func TestChangeReviewPermissionsAndHistory(t *testing.T) {
 	if err != nil || len(replies.Items) != 1 || replies.NextAfterID != 0 || replies.Items[0].Body != "Second reply" {
 		t.Errorf("second reply page: %+v, %v", replies, err)
 	}
+	t.Run("reply cursor supports bigint IDs", func(t *testing.T) {
+		const replyIDBase int64 = 1 << 33
+		replyID := replyIDBase + thread.ID
+		if _, err := pool.Exec(ctx, `
+            INSERT INTO content_change_review_replies (id, thread_id, author_id, body)
+            OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3, 'Reply with a bigint ID')
+        `, replyID, thread.ID, owner); err != nil {
+			t.Fatal(err)
+		}
+		after := replyInput
+		after.AfterID = replyIDBase - 1
+		last, err := store.ListReviewReplies(ctx, after)
+		if err != nil || len(last.Items) != 1 || last.NextAfterID != 0 || last.Items[0].ID != replyID {
+			t.Fatalf("reply page with a bigint cursor: %+v, %v", last, err)
+		}
+	})
 	replyInput.ActorID = outsider
 	if _, err = store.ListReviewReplies(ctx, replyInput); !errors.Is(err, service.ErrProposalNotFound) {
 		t.Errorf("outsider read replies: %v", err)

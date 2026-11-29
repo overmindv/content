@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/overmindv/content/pkg/api/activity"
@@ -149,11 +150,17 @@ func scanMaterialTimeBatch(ctx context.Context, conn *pgx.Conn, access pgx.TxAcc
 }
 
 func missingMaterialTimes(ctx context.Context, tx pgx.Tx, opts MaterialTimeOptions) ([]materialTimeTarget, bool, error) {
-	rows, err := tx.Query(ctx, `
-		SELECT material_id, version, revision_id, tombstone
-		FROM content_catalog_versions
-		WHERE activity_occurred_at IS NULL AND (material_id, version) > ($1::uuid, $2::bigint)
-		ORDER BY material_id, version LIMIT $3`, opts.After.MaterialID, opts.After.Version, opts.BatchSize+1)
+	stmt := pg.SELECT(
+		contentCatalogVersions.MaterialID,
+		contentCatalogVersions.Version,
+		contentCatalogVersions.RevisionID,
+		contentCatalogVersions.Tombstone,
+	).
+		FROM(contentCatalogVersions).
+		WHERE(contentCatalogVersions.ActivityOccurredAt.IS_NULL().
+			AND(pg.ROW(contentCatalogVersions.MaterialID, contentCatalogVersions.Version).GT(pg.ROW(uuidParam(opts.After.MaterialID), pg.Int64(opts.After.Version))))).
+		ORDER_BY(contentCatalogVersions.MaterialID.ASC(), contentCatalogVersions.Version.ASC()).FETCH_FIRST(pg.Int(int64(opts.BatchSize + 1))).ROWS_ONLY()
+	rows, err := jetQuery(ctx, tx, stmt)
 	if err != nil {
 		return nil, false, err
 	}
@@ -188,13 +195,19 @@ func findMaterialTimes(ctx context.Context, tx pgx.Tx, targets []materialTimeTar
 	if len(keys) == 0 {
 		return nil
 	}
-	rows, err := tx.Query(ctx, `
-		SELECT k.material_id, e.id::text, CASE WHEN octet_length(e.message_value) <= $4 THEN e.message_value END
-		FROM unnest($2::text[]) AS k(material_id)
-		CROSS JOIN LATERAL (
-		    SELECT id, message_value FROM outbox WHERE topic = $1 AND message_key = k.material_id
-		    ORDER BY id LIMIT $3
-		) AS e`, opts.Topic, keys, opts.EventLimit+1, materialEventSize)
+	keyTable := pg.SELECT(pg.Func("unnest", textArray(keys)).AS("material_id")).AsTable("k")
+	eventTable := pg.LATERAL(pg.SELECT(outbox.ID.AS("id"), outbox.MessageValue.AS("message_value")).
+		FROM(outbox).
+		WHERE(outbox.Topic.EQ(pg.Text(opts.Topic)).
+			AND(outbox.MessageKey.EQ(pg.StringColumn("material_id").From(keyTable)))).
+		ORDER_BY(outbox.ID.ASC()).FETCH_FIRST(pg.Int(int64(opts.EventLimit + 1))).ROWS_ONLY()).AS("e")
+	stmt := pg.SELECT(
+		pg.StringColumn("material_id").From(keyTable),
+		pg.CAST(pg.StringColumn("id").From(eventTable)).AS_TEXT(),
+		pg.CASE().WHEN(pg.IntExp(pg.Func("octet_length", pg.ByteaColumn("message_value").From(eventTable))).LT_EQ(pg.CAST(valueParam(materialEventSize)).AS_INTEGER())).THEN(pg.ByteaColumn("message_value").From(eventTable)),
+	).
+		FROM(keyTable.CROSS_JOIN(eventTable))
+	rows, err := jetQuery(ctx, tx, stmt)
 	if err != nil {
 		return err
 	}
@@ -317,10 +330,18 @@ func materialTimeBatchResult(ctx context.Context, tx pgx.Tx, apply bool, targets
 	if len(ids) == 0 {
 		return nil
 	}
-	tag, err := tx.Exec(ctx, `
-		UPDATE content_catalog_versions AS v SET activity_occurred_at = planned.at
-		FROM unnest($1::uuid[], $2::bigint[], $3::timestamptz[]) AS planned(id, version, at)
-		WHERE (v.material_id, v.version) = (planned.id, planned.version) AND v.activity_occurred_at IS NULL`, ids, versions, times)
+	versionTable := contentCatalogVersions.AS("v")
+	plannedTable := pg.SELECT(
+		pg.Func("unnest", uuidArray(ids)).AS("id"),
+		pg.Func("unnest", pg.ArrayExp[pg.IntegerExpression](pg.CAST(valueParam(versions)).AS("bigint[]"))).AS("version"),
+		pg.Func("unnest", pg.ArrayExp[pg.TimestampzExpression](pg.CAST(valueParam(times)).AS("timestamptz[]"))).AS("at"),
+	).AsTable("planned")
+	stmt := versionTable.UPDATE(versionTable.ActivityOccurredAt).
+		SET(pg.TimestampzColumn("at").From(plannedTable)).
+		FROM(plannedTable).
+		WHERE(pg.ROW(versionTable.MaterialID, versionTable.Version).EQ(pg.ROW(pg.StringColumn("id").From(plannedTable), pg.IntegerColumn("version").From(plannedTable))).
+			AND(versionTable.ActivityOccurredAt.IS_NULL()))
+	tag, err := jetExec(ctx, tx, stmt)
 	if err != nil {
 		return err
 	}

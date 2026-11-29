@@ -76,3 +76,15 @@ $(MOCKGEN):
 
 $(GOOSE):
 	GOBIN="$(LOCAL_BIN)" go install github.com/pressly/goose/v3/cmd/goose@v3.24.3
+
+.PHONY: jet-db jet-generate jet-check
+
+jet-db: ## Start the dedicated PostgreSQL fixture and apply the Content schema
+	docker compose -f compose.jet.yaml up -d --wait
+	@go run ./internal/cmd/jetdb
+
+jet-generate: ## Regenerate Jet models from JET_DATABASE_DSN
+	@sh scripts/jet.sh generate
+
+jet-check: ## Verify Jet models match the live schema at JET_DATABASE_DSN
+	@sh scripts/jet.sh check

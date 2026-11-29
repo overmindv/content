@@ -4,22 +4,13 @@ import (
 	"context"
 	"errors"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/overmindv/content/internal/pkg/domain"
 	"github.com/overmindv/content/internal/pkg/service"
 	"github.com/overmindv/content/internal/pkg/validator"
 )
-
-const currentInitialDraft = `
-	i.status = 'draft' AND i.published_revision_id IS NULL
-	AND i.current_revision_id IS NOT DISTINCT FROM p.base_revision_id AND i.created_by = p.author_id`
-
-const activeReviewTarget = `
-	NOT i.moderation_hidden AND (
-	    (NOT p.initial_publication AND i.status = 'published') OR
-	    (p.initial_publication AND ` + currentInitialDraft + `)
-	)`
 
 func (s *ContentItemStore) SubmitInitialPublication(ctx context.Context, input domain.SubmitInitialPublicationInput) (domain.ChangeProposal, error) {
 	tx, err := s.db.Begin(ctx)
@@ -46,10 +37,12 @@ func (s *ContentItemStore) SubmitInitialPublication(ctx context.Context, input d
 	}
 	var openID, baseID string
 	var initial bool
-	err = tx.QueryRow(ctx, `
-		SELECT id, base_revision_id, initial_publication FROM content_change_proposals
-		WHERE content_item_id = $1 AND author_id = $2 AND status = 'open'
-		FOR UPDATE`, input.ContentItemID, input.AuthorID).Scan(&openID, &baseID, &initial)
+	stmt := pg.SELECT(contentChangeProposals.ID, contentChangeProposals.BaseRevisionID, contentChangeProposals.InitialPublication).
+		FROM(contentChangeProposals).
+		WHERE(contentChangeProposals.ContentItemID.EQ(uuidParam(input.ContentItemID)).
+			AND(contentChangeProposals.AuthorID.EQ(uuidParam(input.AuthorID))).
+			AND(contentChangeProposals.Status.EQ(openProposalState))).FOR(pg.UPDATE())
+	err = jetQueryRow(ctx, tx, stmt).Scan(&openID, &baseID, &initial)
 	switch {
 	case err == nil && !initial:
 		return domain.ChangeProposal{}, service.ErrProposalExists
@@ -66,10 +59,13 @@ func (s *ContentItemStore) SubmitInitialPublication(ctx context.Context, input d
 	}
 	var source string
 	var hasTopic bool
-	const draftForReview = `
-		SELECT source, EXISTS (SELECT 1 FROM content_item_topics WHERE content_item_id = $1)
-		FROM content_revisions WHERE content_item_id = $1 AND id = $2`
-	if err = tx.QueryRow(ctx, draftForReview, input.ContentItemID, item.revisionID).Scan(&source, &hasTopic); err != nil {
+	draftForReview := pg.SELECT(contentRevisions.Source, pg.EXISTS(pg.SELECT(sqlOne).
+		FROM(contentItemTopics).
+		WHERE(contentItemTopics.ContentItemID.EQ(uuidParam(input.ContentItemID))))).
+		FROM(contentRevisions).
+		WHERE(contentRevisions.ContentItemID.EQ(uuidParam(input.ContentItemID)).
+			AND(contentRevisions.ID.EQ(uuidParam(item.revisionID))))
+	if err = jetQueryRow(ctx, tx, draftForReview).Scan(&source, &hasTopic); err != nil {
 		return domain.ChangeProposal{}, err
 	}
 	if !hasTopic {
@@ -82,10 +78,23 @@ func (s *ContentItemStore) SubmitInitialPublication(ctx context.Context, input d
 	}
 
 	proposalID, headID := uuid.NewString(), uuid.NewString()
-	const insertInitial = `
-		INSERT INTO content_change_proposals (id, content_item_id, base_revision_id, head_revision_id, author_id, initial_publication)
-		VALUES ($1, $2, $3, $4, $5, TRUE)`
-	if _, err = tx.Exec(ctx, insertInitial, proposalID, input.ContentItemID, item.revisionID, headID, input.AuthorID); err != nil {
+	insertInitial := contentChangeProposals.INSERT(
+		contentChangeProposals.ID,
+		contentChangeProposals.ContentItemID,
+		contentChangeProposals.BaseRevisionID,
+		contentChangeProposals.HeadRevisionID,
+		contentChangeProposals.AuthorID,
+		contentChangeProposals.InitialPublication,
+	).
+		VALUES(
+			uuidParam(proposalID),
+			uuidParam(input.ContentItemID),
+			uuidParam(item.revisionID),
+			uuidParam(headID),
+			uuidParam(input.AuthorID),
+			sqlTrue,
+		)
+	if _, err = jetExec(ctx, tx, insertInitial); err != nil {
 		return domain.ChangeProposal{}, err
 	}
 	if err = s.insertProposalRevision(ctx, tx, proposalID, headID, "", nil, 1, source, ""); err != nil {
@@ -102,10 +111,14 @@ func (s *ContentItemStore) SubmitInitialPublication(ctx context.Context, input d
 
 func replayInitialPublication(ctx context.Context, tx pgx.Tx, input domain.SubmitInitialPublicationInput) (domain.ChangeProposal, error) {
 	var id string
-	err := tx.QueryRow(ctx, `
-		SELECT id FROM content_change_proposals
-		WHERE content_item_id = $1 AND base_revision_id = $2 AND author_id = $3 AND initial_publication AND status = 'merged'`,
-		input.ContentItemID, input.ExpectedRevisionID, input.AuthorID).Scan(&id)
+	stmt := pg.SELECT(contentChangeProposals.ID).
+		FROM(contentChangeProposals).
+		WHERE(contentChangeProposals.ContentItemID.EQ(uuidParam(input.ContentItemID)).
+			AND(contentChangeProposals.BaseRevisionID.EQ(uuidParam(input.ExpectedRevisionID))).
+			AND(contentChangeProposals.AuthorID.EQ(uuidParam(input.AuthorID))).
+			AND(contentChangeProposals.InitialPublication).
+			AND(contentChangeProposals.Status.EQ(mergedProposalState)))
+	err := jetQueryRow(ctx, tx, stmt).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.ChangeProposal{}, service.ErrInvalidState
 	}
@@ -121,9 +134,11 @@ func (s *ContentItemStore) requireInitialDraftBindings(ctx context.Context, tx p
 		return s.requireAttachmentBindings(ctx, tx, itemID, revisionID)
 	}
 	var attached bool
-	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM content_assets WHERE content_item_id = $1 AND revision_id = $2)`,
-		itemID, revisionID).Scan(&attached); err != nil {
+	stmt := pg.SELECT(pg.EXISTS(pg.SELECT(sqlOne).
+		FROM(contentAssets).
+		WHERE(contentAssets.ContentItemID.EQ(uuidParam(itemID)).
+			AND(contentAssets.RevisionID.EQ(uuidParam(revisionID))))))
+	if err := jetQueryRow(ctx, tx, stmt).Scan(&attached); err != nil {
 		return err
 	}
 	if attached {
@@ -134,12 +149,15 @@ func (s *ContentItemStore) requireInitialDraftBindings(ctx context.Context, tx p
 }
 
 func (s *ContentItemStore) invalidateInitialPublication(ctx context.Context, tx pgx.Tx, itemID, actorID string) error {
-	const closeOpen = `
-		UPDATE content_change_proposals SET status = 'closed', closed_at = statement_timestamp()
-		WHERE content_item_id = $1 AND author_id = $2 AND status = 'open' AND initial_publication
-		RETURNING id, head_revision_id`
+	closeOpen := contentChangeProposals.UPDATE(contentChangeProposals.Status, contentChangeProposals.ClosedAt).
+		SET(closedProposalState, statementTime).
+		WHERE(contentChangeProposals.ContentItemID.EQ(uuidParam(itemID)).
+			AND(contentChangeProposals.AuthorID.EQ(uuidParam(actorID))).
+			AND(contentChangeProposals.Status.EQ(openProposalState)).
+			AND(contentChangeProposals.InitialPublication)).
+		RETURNING(contentChangeProposals.ID, contentChangeProposals.HeadRevisionID)
 
-	return s.retireInvalidatedProposal(ctx, tx, tx.QueryRow(ctx, closeOpen, itemID, actorID))
+	return s.retireInvalidatedProposal(ctx, tx, jetQueryRow(ctx, tx, closeOpen))
 }
 
 func (s *ContentItemStore) retireInvalidatedProposal(ctx context.Context, tx pgx.Tx, row scanner) error {

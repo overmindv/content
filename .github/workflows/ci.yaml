@@ -118,10 +118,26 @@ jobs:
       - name: Run component tests
         run: make ctest
 
+  jet:
+    name: Jet schema drift
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: make jet-db
+      - run: |
+          make jet-check
+          sh tests/contract/jet_output_guard_test.sh
+        env:
+          JET_DATABASE_DSN: postgres://content_jet_test@127.0.0.1:55448/content_jet_test?sslmode=disable
+
   build-image:
     name: Build image
     runs-on: ubuntu-latest
-    needs: [ proto, lint, test, build, component-test ]
+    needs: [ proto, lint, test, build, component-test, jet ]
     steps:
       - uses: actions/checkout@v4
       - name: Build Docker image
@@ -130,7 +146,7 @@ jobs:
   publish-image:
     name: Publish Image
     runs-on: ubuntu-latest
-    needs: [proto, lint, test, build, component-test]
+    needs: [proto, lint, test, build, component-test, jet]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
       contents: read

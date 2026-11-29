@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/overmindv/content/internal/pkg/domain"
@@ -20,22 +21,35 @@ func WithReviewCheckScheduling() StoreOption {
 }
 
 func (s *ContentItemStore) ScheduleOpenReviewChecks(ctx context.Context) error {
-	const query = `
-		WITH batch AS (
-		    SELECT id, head_revision_id, content_item_id, author_id FROM content_change_proposals
-		    WHERE status = 'open' AND (content_item_id, author_id) > ($1, $2)
-		    ORDER BY content_item_id, author_id LIMIT 128 FOR UPDATE
-		), scheduled AS (
-		    UPDATE content_change_proposal_revisions AS r
-		    SET review_due_at = statement_timestamp()
-		    FROM batch WHERE r.proposal_id = batch.id AND r.id = batch.head_revision_id
-		               AND r.review_due_at IS NULL
-		)
-		SELECT content_item_id, author_id FROM batch ORDER BY content_item_id DESC, author_id DESC LIMIT 1
-	`
 	itemID, authorID := uuid.Nil, uuid.Nil
 	for {
-		err := s.db.QueryRow(ctx, query, itemID, authorID).Scan(&itemID, &authorID)
+		batchCTE := pg.CTE(
+			"batch",
+			pg.StringColumn("id"),
+			pg.StringColumn("head_revision_id"),
+			pg.StringColumn("content_item_id"),
+			pg.StringColumn("author_id"),
+		).AS(pg.SELECT(
+			contentChangeProposals.ID,
+			contentChangeProposals.HeadRevisionID,
+			contentChangeProposals.ContentItemID,
+			contentChangeProposals.AuthorID,
+		).
+			FROM(contentChangeProposals).
+			WHERE(contentChangeProposals.Status.EQ(openProposalState).
+				AND(pg.ROW(contentChangeProposals.ContentItemID, contentChangeProposals.AuthorID).GT(pg.ROW(uuidParam(itemID), uuidParam(authorID))))).
+			ORDER_BY(contentChangeProposals.ContentItemID.ASC(), contentChangeProposals.AuthorID.ASC()).LIMIT(128).FOR(pg.UPDATE()))
+		proposalRevisionTable := contentChangeProposalRevisions.AS("r")
+		scheduledCTE := pg.CTE("scheduled").AS(proposalRevisionTable.UPDATE(proposalRevisionTable.ReviewDueAt).
+			SET(statementTime).
+			FROM(batchCTE).
+			WHERE(proposalRevisionTable.ProposalID.EQ(pg.StringColumn("id").From(batchCTE)).
+				AND(proposalRevisionTable.ID.EQ(pg.StringColumn("head_revision_id").From(batchCTE))).
+				AND(proposalRevisionTable.ReviewDueAt.IS_NULL())))
+		query := pg.WITH(batchCTE, scheduledCTE)(pg.SELECT(pg.StringColumn("content_item_id").From(batchCTE), pg.StringColumn("author_id").From(batchCTE)).
+			FROM(batchCTE).
+			ORDER_BY(pg.StringColumn("content_item_id").From(batchCTE).DESC(), pg.StringColumn("author_id").From(batchCTE).DESC()).LIMIT(1))
+		err := jetQueryRow(ctx, s.db, query).Scan(&itemID, &authorID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -46,38 +60,76 @@ func (s *ContentItemStore) ScheduleOpenReviewChecks(ctx context.Context) error {
 }
 
 func (s *ContentItemStore) ClaimReviewCheck(ctx context.Context) (domain.ReviewCheck, bool, error) {
-	const query = `
-		WITH due AS (
-		    SELECT r.proposal_id, r.id
-		    FROM content_change_proposal_revisions AS r
-		    WHERE r.review_due_at <= statement_timestamp()
-		    ORDER BY r.review_due_at, r.proposal_id, r.id
-		    LIMIT 1 FOR UPDATE OF r SKIP LOCKED
-		), claimed AS (
-		    UPDATE content_change_proposal_revisions AS r
-		    SET review_due_at = CASE WHEN p.head_revision_id = r.id AND p.status = 'open'
-		        AND (NOT p.initial_publication OR (` + currentInitialDraft + `))
-		            THEN statement_timestamp() + ($2::integer * INTERVAL '1 second') END,
-		        review_check_token = $1
-		    FROM due JOIN content_change_proposals AS p ON p.id = due.proposal_id
-		    JOIN content_items AS i ON i.id = p.content_item_id
-		    WHERE r.proposal_id = due.proposal_id AND r.id = due.id
-		    RETURNING r.proposal_id, r.id, r.review_check_token, r.review_topic_id, r.review_due_at,
-		              p.author_id, p.content_item_id, (` + activeReviewTarget + `) AS reviewable
-		)
-		SELECT c.proposal_id, c.id, c.review_check_token,
-		    COALESCE(c.review_topic_id, (
-		        SELECT topic_id FROM content_item_topics WHERE content_item_id = i.id ORDER BY topic_id LIMIT 1
-		    )), c.author_id, i.created_by,
-		    ARRAY(SELECT a.reviewer_id FROM content_change_review_assignments AS a
-		          WHERE a.proposal_id = c.proposal_id AND a.revision_id = c.id AND a.revoked_at IS NULL ORDER BY a.slot)
-		FROM claimed AS c JOIN content_items AS i ON i.id = c.content_item_id
-		WHERE c.review_due_at IS NOT NULL AND c.reviewable
-	`
 	var check domain.ReviewCheck
 	var topic, owner *string
 	var assignees []uuid.UUID
-	err := s.db.QueryRow(ctx, query, uuid.NewString(), reviewCheckIntervalSeconds).Scan(
+	proposalRevisionTable := contentChangeProposalRevisions.AS("r")
+	dueCTE := pg.CTE("due", pg.StringColumn("proposal_id"), pg.StringColumn("id")).AS(pg.SELECT(proposalRevisionTable.ProposalID, proposalRevisionTable.ID).
+		FROM(proposalRevisionTable).
+		WHERE(proposalRevisionTable.ReviewDueAt.LT_EQ(statementTime)).
+		ORDER_BY(proposalRevisionTable.ReviewDueAt.ASC(), proposalRevisionTable.ProposalID.ASC(), proposalRevisionTable.ID.ASC()).LIMIT(1).FOR(pg.UPDATE().OF(proposalRevisionTable).SKIP_LOCKED()))
+	proposalRevisionTable2 := contentChangeProposalRevisions.AS("r")
+	proposalTable := contentChangeProposals.AS("p")
+	itemTable := contentItems.AS("i")
+	claimedCTE := pg.CTE(
+		"claimed",
+		pg.StringColumn("proposal_id"),
+		pg.StringColumn("id"),
+		pg.StringColumn("review_check_token"),
+		pg.StringColumn("review_topic_id"),
+		pg.TimestampzColumn("review_due_at"),
+		pg.StringColumn("author_id"),
+		pg.StringColumn("content_item_id"),
+		pg.BoolColumn("reviewable"),
+	).AS(proposalRevisionTable2.UPDATE(proposalRevisionTable2.ReviewDueAt, proposalRevisionTable2.ReviewCheckToken).
+		SET(pg.CASE().WHEN(proposalTable.HeadRevisionID.EQ(proposalRevisionTable2.ID).
+			AND(proposalTable.Status.EQ(openProposalState)).
+			AND(pg.NOT(proposalTable.InitialPublication).
+				OR(currentInitialDraft(proposalTable, itemTable)))).THEN(statementTimeAfter(reviewCheckIntervalSeconds)), uuidParam(uuid.NewString())).
+		FROM(dueCTE.
+			INNER_JOIN(proposalTable, proposalTable.ID.EQ(pg.StringColumn("proposal_id").From(dueCTE))).
+			INNER_JOIN(itemTable, itemTable.ID.EQ(proposalTable.ContentItemID))).
+		WHERE(proposalRevisionTable2.ProposalID.EQ(pg.StringColumn("proposal_id").From(dueCTE)).
+			AND(proposalRevisionTable2.ID.EQ(pg.StringColumn("id").From(dueCTE)))).
+		RETURNING(
+			proposalRevisionTable2.ProposalID,
+			proposalRevisionTable2.ID,
+			proposalRevisionTable2.ReviewCheckToken,
+			proposalRevisionTable2.ReviewTopicID,
+			proposalRevisionTable2.ReviewDueAt,
+			proposalTable.AuthorID,
+			proposalTable.ContentItemID,
+			activeReviewTarget(proposalTable, itemTable).AS("reviewable"),
+		))
+	candidateTable := claimedCTE.ALIAS("c")
+	itemTable2 := contentItems.AS("i")
+	assignmentTable := contentChangeReviewAssignments.AS("a")
+	query := pg.WITH(dueCTE, claimedCTE)(pg.SELECT(
+		pg.StringColumn("proposal_id").From(candidateTable),
+		pg.StringColumn("id").From(candidateTable),
+		pg.StringColumn("review_check_token").From(candidateTable),
+		pg.COALESCE(pg.StringColumn("review_topic_id").From(candidateTable), scalar(pg.SELECT(contentItemTopics.TopicID).
+			FROM(contentItemTopics).
+			WHERE(contentItemTopics.ContentItemID.EQ(itemTable2.ID)).
+			ORDER_BY(contentItemTopics.TopicID.ASC()).LIMIT(1))),
+		pg.StringColumn("author_id").From(candidateTable),
+		itemTable2.CreatedBy,
+		pg.CustomExpression(
+			pg.Token("ARRAY("),
+			pg.SELECT(assignmentTable.ReviewerID).
+				FROM(assignmentTable).
+				WHERE(assignmentTable.ProposalID.EQ(pg.StringColumn("proposal_id").From(candidateTable)).
+					AND(assignmentTable.RevisionID.EQ(pg.StringColumn("id").From(candidateTable))).
+					AND(assignmentTable.RevokedAt.IS_NULL())).
+				ORDER_BY(assignmentTable.Slot.ASC()),
+			pg.Token(")"),
+		),
+	).
+		FROM(candidateTable.
+			INNER_JOIN(itemTable2, itemTable2.ID.EQ(pg.StringColumn("content_item_id").From(candidateTable)))).
+		WHERE(pg.TimestampzColumn("review_due_at").From(candidateTable).IS_NOT_NULL().
+			AND(pg.BoolColumn("reviewable").From(candidateTable))))
+	err := jetQueryRow(ctx, s.db, query).Scan(
 		&check.ProposalID, &check.RevisionID, &check.Token, &topic, &check.ProposalAuthorID, &owner, &assignees,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -121,13 +173,12 @@ func (s *ContentItemStore) ApplyReviewCheck(ctx context.Context, check domain.Re
 		}
 
 		// Запоздавший ответ не должен перезаписать более свежую проверку.
-		const verify = `
-			UPDATE content_change_proposal_revisions
-			SET review_check_token = NULL,
-			    review_verified_until = statement_timestamp() + ($4::integer * INTERVAL '1 second')
-			WHERE proposal_id = $1 AND id = $2 AND review_check_token = $3
-		`
-		tag, err := tx.Exec(ctx, verify, check.ProposalID, scope.headID, check.Token, reviewVerificationSeconds)
+		verify := contentChangeProposalRevisions.UPDATE(contentChangeProposalRevisions.ReviewCheckToken, contentChangeProposalRevisions.ReviewVerifiedUntil).
+			SET(pg.NULL, statementTimeAfter(reviewVerificationSeconds)).
+			WHERE(contentChangeProposalRevisions.ProposalID.EQ(uuidParam(check.ProposalID)).
+				AND(contentChangeProposalRevisions.ID.EQ(uuidParam(scope.headID))).
+				AND(contentChangeProposalRevisions.ReviewCheckToken.EQ(uuidParam(check.Token))))
+		tag, err := jetExec(ctx, tx, verify)
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
 		}
@@ -143,10 +194,13 @@ func (s *ContentItemStore) ApplyReviewCheck(ctx context.Context, check domain.Re
 }
 
 func cancelReviewCheck(ctx context.Context, tx pgx.Tx, proposalID, revisionID string) error {
-	_, err := tx.Exec(ctx, `
-		UPDATE content_change_proposal_revisions SET review_due_at = NULL, review_check_token = NULL
-		WHERE proposal_id = $1 AND id = $2 AND (review_due_at IS NOT NULL OR review_check_token IS NOT NULL)
-	`, proposalID, revisionID)
+	stmt := contentChangeProposalRevisions.UPDATE(contentChangeProposalRevisions.ReviewDueAt, contentChangeProposalRevisions.ReviewCheckToken).
+		SET(pg.NULL, pg.NULL).
+		WHERE(contentChangeProposalRevisions.ProposalID.EQ(uuidParam(proposalID)).
+			AND(contentChangeProposalRevisions.ID.EQ(uuidParam(revisionID))).
+			AND(contentChangeProposalRevisions.ReviewDueAt.IS_NOT_NULL().
+				OR(contentChangeProposalRevisions.ReviewCheckToken.IS_NOT_NULL())))
+	_, err := jetExec(ctx, tx, stmt)
 
 	return err
 }

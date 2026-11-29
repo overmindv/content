@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/overmindv/content/internal/pkg/domain"
@@ -13,15 +14,21 @@ import (
 
 func (s *ContentItemStore) prepareMergeRevision(ctx context.Context, tx pgx.Tx, input domain.MergeChangeProposalInput,
 	p proposalMerge, source attachmentRevision) (string, bool, error) {
-	const getCandidate = `
-		SELECT c.revision_id, c.head_revision_id, c.expires_at <= statement_timestamp(),
-		       b.desired_version = 1 AND b.applied_version = 1
-		FROM content_proposal_merge_candidates c
-		JOIN content_media_bindings b ON b.revision_id = c.revision_id
-		WHERE c.proposal_id = $1 FOR UPDATE OF c`
 	var revisionID, headID string
 	var expired, ready bool
-	err := tx.QueryRow(ctx, getCandidate, input.ProposalID).Scan(&revisionID, &headID, &expired, &ready)
+	candidateTable := contentProposalMergeCandidates.AS("c")
+	bindingTable := contentMediaBindings.AS("b")
+	getCandidate := pg.SELECT(
+		candidateTable.RevisionID,
+		candidateTable.HeadRevisionID,
+		candidateTable.ExpiresAt.LT_EQ(statementTime),
+		bindingTable.DesiredVersion.EQ(sqlOne).
+			AND(bindingTable.AppliedVersion.EQ(sqlOne)),
+	).
+		FROM(candidateTable.
+			INNER_JOIN(bindingTable, bindingTable.RevisionID.EQ(candidateTable.RevisionID))).
+		WHERE(candidateTable.ProposalID.EQ(uuidParam(input.ProposalID))).FOR(pg.UPDATE().OF(candidateTable))
+	err := jetQueryRow(ctx, tx, getCandidate).Scan(&revisionID, &headID, &expired, &ready)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 	case err != nil:
@@ -33,12 +40,21 @@ func (s *ContentItemStore) prepareMergeRevision(ctx context.Context, tx pgx.Tx, 
 			return "", false, err
 		}
 	}
-	const listFiles = `
-		SELECT count(*), COALESCE(array_agg(DISTINCT asset_id ORDER BY asset_id), '{}')::text[]
-		FROM (SELECT asset_id` + mergeAttachmentSource + ` LIMIT $4) a`
 	var count int
 	var fileIDs []string
-	err = tx.QueryRow(ctx, listFiles, p.itemID, source.revisionID, nullableString(source.proposalID), validator.MaxAssets+1).
+	assetTable := pg.SELECT(contentAssets.AssetID.AS("asset_id")).
+		FROM(contentAssets).
+		WHERE(assetsAtRevision(p.itemID, source)).FETCH_FIRST(pg.Int(int64(validator.MaxAssets + 1))).ROWS_ONLY().AsTable("a")
+	listFiles := pg.SELECT(pg.COUNT(pg.STAR), pg.ArrayExp[pg.StringExpression](pg.CAST(pg.COALESCE(pg.CustomExpression(
+		pg.Token("array_agg("),
+		pg.Token("DISTINCT"),
+		pg.StringColumn("asset_id").From(assetTable),
+		pg.Token("ORDER BY"),
+		pg.StringColumn("asset_id").From(assetTable),
+		pg.Token(")"),
+	), pg.NewEnumValue("{}"))).AS("text[]"))).
+		FROM(assetTable)
+	err = jetQueryRow(ctx, tx, listFiles).
 		Scan(&count, &fileIDs)
 	if err != nil {
 		return "", false, err
@@ -53,42 +69,68 @@ func (s *ContentItemStore) prepareMergeRevision(ctx context.Context, tx pgx.Tx, 
 	if !s.manageAttachments {
 		return "", false, service.ErrMediaUnavailable
 	}
-	const queue = `
-		WITH binding AS (
-		    INSERT INTO content_media_bindings (revision_id, material_id, proposal_id, actor_user_id, inherit_from_revision_id, file_ids)
-		    VALUES ($1, $2, $3, $4, $5, $6::uuid[]) RETURNING revision_id
-		)
-		INSERT INTO content_proposal_merge_candidates (proposal_id, head_revision_id, revision_id)
-		SELECT $3, $7, revision_id FROM binding`
-	_, err = tx.Exec(ctx, queue, revisionID, p.itemID, input.ProposalID, input.ActorID, source.revisionID, fileIDs, p.headID)
+	bindingCTE := pg.CTE("binding", pg.StringColumn("revision_id")).AS(contentMediaBindings.INSERT(
+		contentMediaBindings.RevisionID,
+		contentMediaBindings.MaterialID,
+		contentMediaBindings.ProposalID,
+		contentMediaBindings.ActorUserID,
+		contentMediaBindings.InheritFromRevisionID,
+		contentMediaBindings.FileIds,
+	).
+		VALUES(
+			uuidParam(revisionID),
+			uuidParam(p.itemID),
+			uuidParam(input.ProposalID),
+			uuidParam(input.ActorID),
+			uuidParam(source.revisionID),
+			uuidArray(fileIDs),
+		).
+		RETURNING(contentMediaBindings.RevisionID))
+	queue := pg.WITH(bindingCTE)(contentProposalMergeCandidates.INSERT(
+		contentProposalMergeCandidates.ProposalID,
+		contentProposalMergeCandidates.HeadRevisionID,
+		contentProposalMergeCandidates.RevisionID,
+	).
+		QUERY(pg.SELECT(uuidParam(input.ProposalID), uuidParam(p.headID), pg.StringColumn("revision_id").From(bindingCTE)).
+			FROM(bindingCTE)))
+	_, err = jetExec(ctx, tx, queue)
 
 	return revisionID, false, err
 }
 
-const retireCandidateBindingSQL = `
-	UPDATE content_media_bindings AS b SET desired_version = 2, file_ids = '{}', inherit_from_revision_id = NULL,
-	    lease_token = NULL, attempts = 0, next_attempt_at = statement_timestamp()
-	FROM removed WHERE b.revision_id = removed.revision_id AND b.desired_version = 1`
-
 func retireMergeCandidate(ctx context.Context, tx pgx.Tx, proposalID string) error {
-	const query = `
-		WITH removed AS (
-		    DELETE FROM content_proposal_merge_candidates WHERE proposal_id = $1 RETURNING revision_id
-		)` + retireCandidateBindingSQL
-	_, err := tx.Exec(ctx, query, proposalID)
+	removedCTE := pg.CTE("removed", pg.StringColumn("revision_id")).AS(contentProposalMergeCandidates.DELETE().
+		WHERE(contentProposalMergeCandidates.ProposalID.EQ(uuidParam(proposalID))).
+		RETURNING(contentProposalMergeCandidates.RevisionID))
+	bindingTable := contentMediaBindings.AS("b")
+	query := pg.WITH(removedCTE)(bindingTable.UPDATE(
+		bindingTable.DesiredVersion,
+		bindingTable.FileIds,
+		bindingTable.InheritFromRevisionID,
+		bindingTable.LeaseToken,
+		bindingTable.Attempts,
+		bindingTable.NextAttemptAt,
+	).
+		SET(sqlTwo, pg.NewEnumValue("{}"), pg.NULL, pg.NULL, sqlZero, statementTime).
+		FROM(removedCTE).
+		WHERE(bindingTable.RevisionID.EQ(pg.StringColumn("revision_id").From(removedCTE)).
+			AND(bindingTable.DesiredVersion.EQ(sqlOne))))
+	_, err := jetExec(ctx, tx, query)
 
 	return err
 }
 
 func promoteMergeBinding(ctx context.Context, tx pgx.Tx, proposalID, revisionID string) error {
-	const query = `
-		WITH promoted AS (
-		    DELETE FROM content_proposal_merge_candidates
-		    WHERE proposal_id = $1 AND revision_id = $2 RETURNING revision_id
-		)
-		UPDATE content_media_bindings AS b SET proposal_id = NULL
-		FROM promoted WHERE b.revision_id = promoted.revision_id`
-	_, err := tx.Exec(ctx, query, proposalID, revisionID)
+	promotedCTE := pg.CTE("promoted", pg.StringColumn("revision_id")).AS(contentProposalMergeCandidates.DELETE().
+		WHERE(contentProposalMergeCandidates.ProposalID.EQ(uuidParam(proposalID)).
+			AND(contentProposalMergeCandidates.RevisionID.EQ(uuidParam(revisionID)))).
+		RETURNING(contentProposalMergeCandidates.RevisionID))
+	bindingTable := contentMediaBindings.AS("b")
+	query := pg.WITH(promotedCTE)(bindingTable.UPDATE(bindingTable.ProposalID).
+		SET(pg.NULL).
+		FROM(promotedCTE).
+		WHERE(bindingTable.RevisionID.EQ(pg.StringColumn("revision_id").From(promotedCTE))))
+	_, err := jetExec(ctx, tx, query)
 
 	return err
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/overmindv/content/internal/pkg/domain"
@@ -21,16 +22,18 @@ func (s *ContentItemStore) OpenChangeProposal(ctx context.Context, input domain.
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	const getPublishedRevision = `
-		SELECT i.published_revision_id, r.source = $2
-		FROM content_items AS i
-		JOIN content_revisions AS r ON r.content_item_id = i.id AND r.id = i.published_revision_id
-		WHERE i.id = $1 AND i.status = 'published' AND NOT i.moderation_hidden
-		FOR SHARE OF i
-	`
 	var publishedRevisionID string
 	var sameText bool
-	err = tx.QueryRow(ctx, getPublishedRevision, input.ContentItemID, input.Source).Scan(&publishedRevisionID, &sameText)
+	itemTable := contentItems.AS("i")
+	revisionTable := contentRevisions.AS("r")
+	getPublishedRevision := pg.SELECT(itemTable.PublishedRevisionID, revisionTable.Source.EQ(pg.Text(input.Source))).
+		FROM(itemTable.
+			INNER_JOIN(revisionTable, revisionTable.ContentItemID.EQ(itemTable.ID).
+				AND(revisionTable.ID.EQ(itemTable.PublishedRevisionID)))).
+		WHERE(itemTable.ID.EQ(uuidParam(input.ContentItemID)).
+			AND(itemTable.Status.EQ(publishedState)).
+			AND(pg.NOT(itemTable.ModerationHidden))).FOR(pg.SHARE().OF(itemTable))
+	err = jetQueryRow(ctx, tx, getPublishedRevision).Scan(&publishedRevisionID, &sameText)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.ChangeProposal{}, service.ErrNotFound
 	}
@@ -45,12 +48,22 @@ func (s *ContentItemStore) OpenChangeProposal(ctx context.Context, input domain.
 	}
 
 	proposalID, headID := uuid.NewString(), uuid.NewString()
-	const insertProposal = `
-		INSERT INTO content_change_proposals (id, content_item_id, base_revision_id, head_revision_id, author_id)
-		VALUES ($1, $2, $3, $4, $5)
-		ON CONFLICT (content_item_id, author_id) WHERE status = 'open' DO NOTHING
-	`
-	tag, err := tx.Exec(ctx, insertProposal, proposalID, input.ContentItemID, publishedRevisionID, headID, input.AuthorID)
+	insertProposal := contentChangeProposals.INSERT(
+		contentChangeProposals.ID,
+		contentChangeProposals.ContentItemID,
+		contentChangeProposals.BaseRevisionID,
+		contentChangeProposals.HeadRevisionID,
+		contentChangeProposals.AuthorID,
+	).
+		VALUES(
+			uuidParam(proposalID),
+			uuidParam(input.ContentItemID),
+			uuidParam(publishedRevisionID),
+			uuidParam(headID),
+			uuidParam(input.AuthorID),
+		).
+		ON_CONFLICT(contentChangeProposals.ContentItemID, contentChangeProposals.AuthorID).WHERE(contentChangeProposals.Status.EQ(openProposalState)).DO_NOTHING()
+	tag, err := jetExec(ctx, tx, insertProposal)
 	if err != nil {
 		return domain.ChangeProposal{}, err
 	}
@@ -104,15 +117,19 @@ func (s *ContentItemStore) appendProposalRevision(ctx context.Context, input dom
 		return domain.ChangeProposal{}, err
 	}
 
-	const lockProposal = `
-		SELECT status, head_revision_id, base_revision_id, initial_publication FROM content_change_proposals
-		WHERE id = $1 AND author_id = $2
-		FOR UPDATE
-	`
 	var state domain.ChangeProposalStatus
 	var headID, baseID string
 	var initial bool
-	err = tx.QueryRow(ctx, lockProposal, input.ProposalID, input.AuthorID).Scan(&state, &headID, &baseID, &initial)
+	lockProposal := pg.SELECT(
+		contentChangeProposals.Status,
+		contentChangeProposals.HeadRevisionID,
+		contentChangeProposals.BaseRevisionID,
+		contentChangeProposals.InitialPublication,
+	).
+		FROM(contentChangeProposals).
+		WHERE(contentChangeProposals.ID.EQ(uuidParam(input.ProposalID)).
+			AND(contentChangeProposals.AuthorID.EQ(uuidParam(input.AuthorID)))).FOR(pg.UPDATE())
+	err = jetQueryRow(ctx, tx, lockProposal).Scan(&state, &headID, &baseID, &initial)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.ChangeProposal{}, service.ErrProposalNotFound
 	}
@@ -127,13 +144,19 @@ func (s *ContentItemStore) appendProposalRevision(ctx context.Context, input dom
 	}
 
 	nextID := uuid.NewString()
-	const getHead = `
-		SELECT ordinal, attachments_snapshot, source = $3, base_revision_id
-		FROM content_change_proposal_revisions WHERE proposal_id = $1 AND id = $2`
 	var ordinal int32
 	var hasSnapshot, sameText bool
 	var baseOverride *string
-	err = tx.QueryRow(ctx, getHead, input.ProposalID, headID, input.Source).Scan(&ordinal, &hasSnapshot, &sameText, &baseOverride)
+	getHead := pg.SELECT(
+		contentChangeProposalRevisions.Ordinal,
+		contentChangeProposalRevisions.AttachmentsSnapshot,
+		contentChangeProposalRevisions.Source.EQ(pg.Text(input.Source)),
+		contentChangeProposalRevisions.BaseRevisionID,
+	).
+		FROM(contentChangeProposalRevisions).
+		WHERE(contentChangeProposalRevisions.ProposalID.EQ(uuidParam(input.ProposalID)).
+			AND(contentChangeProposalRevisions.ID.EQ(uuidParam(headID))))
+	err = jetQueryRow(ctx, tx, getHead).Scan(&ordinal, &hasSnapshot, &sameText, &baseOverride)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.ChangeProposal{}, service.ErrInvalidState
 	}
@@ -168,7 +191,10 @@ func (s *ContentItemStore) appendProposalRevision(ctx context.Context, input dom
 	if err = requireRevisionPhotos(ctx, tx, itemID, target, photos); err != nil {
 		return domain.ChangeProposal{}, err
 	}
-	if _, err = tx.Exec(ctx, `UPDATE content_change_proposals SET head_revision_id = $2 WHERE id = $1`, input.ProposalID, nextID); err != nil {
+	stmt := contentChangeProposals.UPDATE(contentChangeProposals.HeadRevisionID).
+		SET(uuidParam(nextID)).
+		WHERE(contentChangeProposals.ID.EQ(uuidParam(input.ProposalID)))
+	if _, err = jetExec(ctx, tx, stmt); err != nil {
 		return domain.ChangeProposal{}, err
 	}
 	if err = cancelReviewCheck(ctx, tx, input.ProposalID, headID); err != nil {
@@ -180,20 +206,23 @@ func (s *ContentItemStore) appendProposalRevision(ctx context.Context, input dom
 
 func lockProposalEditMaterial(ctx context.Context, tx pgx.Tx, input domain.AppendChangeProposalRevisionInput, newBaseID string) (string, error) {
 	// Материал блокируем раньше предложения, как при удалении материала.
-	const selectMaterial = `
-		SELECT i.id, i.status, i.published_revision_id, i.moderation_hidden
-		FROM content_items AS i
-		JOIN content_change_proposals AS p ON p.content_item_id = i.id
-		WHERE p.id = $1 AND p.author_id = $2`
-	query := selectMaterial + ` FOR KEY SHARE OF i`
-	if newBaseID != "" {
-		query = selectMaterial + ` FOR SHARE OF i`
-	}
 	var itemID string
 	var status domain.ContentStatus
 	var published *string
 	var hidden bool
-	err := tx.QueryRow(ctx, query, input.ProposalID, input.AuthorID).
+	itemTable := contentItems.AS("i")
+	proposalTable := contentChangeProposals.AS("p")
+	query := pg.SELECT(itemTable.ID, itemTable.Status, itemTable.PublishedRevisionID, itemTable.ModerationHidden).
+		FROM(itemTable.
+			INNER_JOIN(proposalTable, proposalTable.ContentItemID.EQ(itemTable.ID))).
+		WHERE(proposalTable.ID.EQ(uuidParam(input.ProposalID)).
+			AND(proposalTable.AuthorID.EQ(uuidParam(input.AuthorID))))
+	lock := pg.KEY_SHARE()
+	if newBaseID != "" {
+		lock = pg.SHARE()
+	}
+	query.FOR(lock.OF(itemTable))
+	err := jetQueryRow(ctx, tx, query).
 		Scan(&itemID, &status, &published, &hidden)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", service.ErrProposalNotFound
@@ -223,13 +252,14 @@ func (s *ContentItemStore) CloseChangeProposal(ctx context.Context, id, actorID 
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	const closeProposal = `
-		UPDATE content_change_proposals SET status = 'closed', closed_at = NOW()
-		WHERE id = $1 AND author_id = $2 AND status = 'open'
-		RETURNING head_revision_id
-	`
 	var headID string
-	err = tx.QueryRow(ctx, closeProposal, id, actorID).Scan(&headID)
+	closeProposal := contentChangeProposals.UPDATE(contentChangeProposals.Status, contentChangeProposals.ClosedAt).
+		SET(closedProposalState, pg.NOW()).
+		WHERE(contentChangeProposals.ID.EQ(uuidParam(id)).
+			AND(contentChangeProposals.AuthorID.EQ(uuidParam(actorID))).
+			AND(contentChangeProposals.Status.EQ(openProposalState))).
+		RETURNING(contentChangeProposals.HeadRevisionID)
+	err = jetQueryRow(ctx, tx, closeProposal).Scan(&headID)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return domain.ChangeProposal{}, err
 	}
@@ -255,13 +285,29 @@ func (s *ContentItemStore) retireClosedProposal(ctx context.Context, tx pgx.Tx, 
 
 func (s *ContentItemStore) insertProposalRevision(ctx context.Context, tx pgx.Tx, proposalID, id, parentID string, baseID *string,
 	ordinal int32, source, message string) error {
-	const insertRevision = `
-		INSERT INTO content_change_proposal_revisions (
-		    proposal_id, id, parent_revision_id, ordinal, source, message, attachments_snapshot, base_revision_id, review_due_at
+	insertRevision := contentChangeProposalRevisions.INSERT(
+		contentChangeProposalRevisions.ProposalID,
+		contentChangeProposalRevisions.ID,
+		contentChangeProposalRevisions.ParentRevisionID,
+		contentChangeProposalRevisions.Ordinal,
+		contentChangeProposalRevisions.Source,
+		contentChangeProposalRevisions.Message,
+		contentChangeProposalRevisions.AttachmentsSnapshot,
+		contentChangeProposalRevisions.BaseRevisionID,
+		contentChangeProposalRevisions.ReviewDueAt,
+	).
+		VALUES(
+			uuidParam(proposalID),
+			uuidParam(id),
+			uuidParam(nullableString(parentID)),
+			pg.CAST(valueParam(ordinal)).AS_INTEGER(),
+			pg.Text(source),
+			pg.Text(message),
+			sqlTrue,
+			uuidParam(baseID),
+			pg.CASE().WHEN(pg.Bool(s.scheduleReviews)).THEN(statementTime),
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, TRUE, $7, CASE WHEN $8 THEN statement_timestamp() END)
-	`
-	_, err := tx.Exec(ctx, insertRevision, proposalID, id, nullableString(parentID), ordinal, source, message, baseID, s.scheduleReviews)
+	_, err := jetExec(ctx, tx, insertRevision)
 
 	return err
 }
@@ -279,24 +325,72 @@ func finishProposalWrite(ctx context.Context, tx pgx.Tx, id, actorID string) (do
 }
 
 func getProposal(ctx context.Context, q queryer, id, actorID string, authorOnly bool) (domain.ChangeProposal, error) {
-	const selectProposal = `
-		SELECT p.id, p.content_item_id, COALESCE(r.base_revision_id, p.base_revision_id), p.author_id, p.status, p.created_at, p.closed_at, p.merged_revision_id,
-		       p.status = 'open' AND CASE WHEN p.initial_publication THEN NOT (` + currentInitialDraft + `)
-		           ELSE i.status <> 'published' OR i.published_revision_id IS DISTINCT FROM COALESCE(r.base_revision_id, p.base_revision_id) END,
-		       p.initial_publication,
-		       r.id, r.parent_revision_id, r.ordinal, r.source, r.message, r.created_at,
-		       (SELECT jsonb_agg(jsonb_build_object(
-		            'ID', a.id, 'ContentItemID', a.content_item_id, 'RevisionID', a.proposal_revision_id,
-		            'AssetID', a.asset_id, 'Kind', a.kind, 'Title', a.title, 'Position', a.position, 'CreatedAt', a.created_at
-		        ) ORDER BY a.position, a.id)
-		        FROM content_assets AS a WHERE a.proposal_id = p.id AND a.proposal_revision_id = r.id)
-		FROM content_change_proposals AS p
-		JOIN content_items AS i ON i.id = p.content_item_id
-		JOIN content_change_proposal_revisions AS r ON r.proposal_id = p.id AND r.id = p.head_revision_id
-		WHERE p.id = $1 AND (NOT $3::boolean OR p.author_id = $2) AND ` + proposalReader
 	var proposal domain.ChangeProposal
 	var parentID, mergedID *string
-	err := q.QueryRow(ctx, selectProposal, id, actorID, authorOnly).Scan(
+	proposalTable := contentChangeProposals.AS("p")
+	itemTable := contentItems.AS("i")
+	proposalRevisionTable := contentChangeProposalRevisions.AS("r")
+	assetTable := contentAssets.AS("a")
+
+	selectProposal := pg.SELECT(
+		proposalTable.ID,
+		proposalTable.ContentItemID,
+		pg.COALESCE(proposalRevisionTable.BaseRevisionID, proposalTable.BaseRevisionID),
+		proposalTable.AuthorID,
+		proposalTable.Status,
+		proposalTable.CreatedAt,
+		proposalTable.ClosedAt,
+		proposalTable.MergedRevisionID,
+		proposalTable.Status.EQ(openProposalState).
+			AND(pg.BoolExp(pg.CASE().WHEN(proposalTable.InitialPublication).THEN(pg.NOT(currentInitialDraft(proposalTable, itemTable))).ELSE(itemTable.Status.NOT_EQ(publishedState).
+				OR(itemTable.PublishedRevisionID.IS_DISTINCT_FROM(pg.StringExp(pg.COALESCE(proposalRevisionTable.BaseRevisionID, proposalTable.BaseRevisionID))))))),
+		proposalTable.InitialPublication,
+		proposalRevisionTable.ID,
+		proposalRevisionTable.ParentRevisionID,
+		proposalRevisionTable.Ordinal,
+		proposalRevisionTable.Source,
+		proposalRevisionTable.Message,
+		proposalRevisionTable.CreatedAt,
+		scalar(pg.SELECT(pg.CustomExpression(
+			pg.Token("jsonb_agg("),
+			pg.Func(
+				"jsonb_build_object",
+				pg.NewEnumValue("ID"),
+				assetTable.ID,
+				pg.NewEnumValue("ContentItemID"),
+				assetTable.ContentItemID,
+				pg.NewEnumValue("RevisionID"),
+				assetTable.ProposalRevisionID,
+				pg.NewEnumValue("AssetID"),
+				assetTable.AssetID,
+				pg.NewEnumValue("Kind"),
+				assetTable.Kind,
+				pg.NewEnumValue("Title"),
+				assetTable.Title,
+				pg.NewEnumValue("Position"),
+				assetTable.Position,
+				pg.NewEnumValue("CreatedAt"),
+				assetTable.CreatedAt,
+			),
+			pg.Token("ORDER BY"),
+			assetTable.Position,
+			pg.Token(","),
+			assetTable.ID,
+			pg.Token(")"),
+		)).
+			FROM(assetTable).
+			WHERE(assetTable.ProposalID.EQ(proposalTable.ID).
+				AND(assetTable.ProposalRevisionID.EQ(proposalRevisionTable.ID)))),
+	).
+		FROM(proposalTable.
+			INNER_JOIN(itemTable, itemTable.ID.EQ(proposalTable.ContentItemID)).
+			INNER_JOIN(proposalRevisionTable, proposalRevisionTable.ProposalID.EQ(proposalTable.ID).
+				AND(proposalRevisionTable.ID.EQ(proposalTable.HeadRevisionID)))).
+		WHERE(proposalTable.ID.EQ(uuidParam(id)).
+			AND(pg.NOT(pg.Bool(authorOnly)).
+				OR(proposalTable.AuthorID.EQ(uuidParam(actorID)))).
+			AND(proposalReader(proposalTable, itemTable, actorID)))
+	err := jetQueryRow(ctx, q, selectProposal).Scan(
 		&proposal.ID, &proposal.ContentItemID, &proposal.BaseRevisionID, &proposal.AuthorID, &proposal.Status,
 		&proposal.CreatedAt, &proposal.ClosedAt, &mergedID, &proposal.BaseOutdated, &proposal.InitialPublication, &proposal.Head.ID, &parentID,
 		&proposal.Head.Ordinal, &proposal.Head.Source, &proposal.Head.Message, &proposal.Head.CreatedAt, &proposal.Head.Assets,

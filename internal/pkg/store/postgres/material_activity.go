@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/overmindv/content/internal/pkg/domain"
@@ -64,20 +65,36 @@ func (s *ContentItemStore) recordMaterialEvent(
 	}
 
 	// Advancing the clock in this transaction keeps the snapshot watermark commit-ordered.
-	const record = `
-		WITH next AS (
-		    UPDATE content_catalog_clock SET watermark = watermark + 1 WHERE singleton RETURNING watermark
-		), material AS (
-		    INSERT INTO content_catalog_materials (material_id, first_version)
-		    SELECT $1, watermark FROM next ON CONFLICT DO NOTHING
-		)
-		INSERT INTO content_catalog_versions (material_id, version, revision_id, tombstone, metadata, activity_occurred_at)
-		SELECT $1, watermark, $2, $3, $4::jsonb, CASE WHEN $5::boolean THEN clock_timestamp() END
-		FROM next RETURNING version, activity_occurred_at`
 	var version int64
 	var occurredAt *time.Time
 	emit := s.activity.material != ""
-	if err := tx.QueryRow(ctx, record, item.ID, item.PublishedRevisionID, state.Tombstone, metadata, emit).Scan(&version, &occurredAt); err != nil {
+	nextCTE := pg.CTE("next", pg.IntegerColumn("watermark")).AS(contentCatalogClock.UPDATE(contentCatalogClock.Watermark).
+		SET(contentCatalogClock.Watermark.ADD(sqlOne)).
+		WHERE(contentCatalogClock.Singleton).
+		RETURNING(contentCatalogClock.Watermark))
+	materialCTE := pg.CTE("material").AS(contentCatalogMaterials.INSERT(contentCatalogMaterials.MaterialID, contentCatalogMaterials.FirstVersion).
+		QUERY(pg.SELECT(uuidParam(item.ID), pg.IntegerColumn("watermark").From(nextCTE)).
+			FROM(nextCTE)).
+		ON_CONFLICT().DO_NOTHING())
+	record := pg.WITH(nextCTE, materialCTE)(contentCatalogVersions.INSERT(
+		contentCatalogVersions.MaterialID,
+		contentCatalogVersions.Version,
+		contentCatalogVersions.RevisionID,
+		contentCatalogVersions.Tombstone,
+		contentCatalogVersions.Metadata,
+		contentCatalogVersions.ActivityOccurredAt,
+	).
+		QUERY(pg.SELECT(
+			uuidParam(item.ID),
+			pg.IntegerColumn("watermark").From(nextCTE),
+			uuidParam(item.PublishedRevisionID),
+			pg.Bool(state.Tombstone),
+			pg.StringExp(pg.CAST(valueParam(metadata)).AS("jsonb")),
+			pg.CASE().WHEN(pg.Bool(emit)).THEN(clockTime),
+		).
+			FROM(nextCTE)).
+		RETURNING(contentCatalogVersions.Version, contentCatalogVersions.ActivityOccurredAt))
+	if err := jetQueryRow(ctx, tx, record).Scan(&version, &occurredAt); err != nil {
 		return 0, fmt.Errorf("record material state: %w", err)
 	}
 	if occurredAt == nil {
@@ -120,9 +137,9 @@ func (s *ContentItemStore) enqueueActivity(ctx context.Context, tx pgx.Tx, topic
 	if err != nil {
 		return err
 	}
-	if _, err = tx.Exec(ctx, `
-		INSERT INTO outbox (id, topic, message_key, message_value) VALUES ($1, $2, $3, $4)`,
-		eventID, topic, key, payload); err != nil {
+	stmt := outbox.INSERT(outbox.ID, outbox.Topic, outbox.MessageKey, outbox.MessageValue).
+		VALUES(uuidParam(eventID), pg.Text(topic), pg.Text(key), pg.Bytea(payload))
+	if _, err = jetExec(ctx, tx, stmt); err != nil {
 		return fmt.Errorf("enqueue material activity: %w", err)
 	}
 
@@ -131,7 +148,10 @@ func (s *ContentItemStore) enqueueActivity(ctx context.Context, tx pgx.Tx, topic
 
 func (s *ContentItemStore) SnapshotMaterials(ctx context.Context, input domain.MaterialSnapshotInput) (domain.MaterialSnapshot, error) {
 	var watermark int64
-	if err := s.db.QueryRow(ctx, `SELECT watermark FROM content_catalog_clock WHERE singleton`).Scan(&watermark); err != nil {
+	stmt := pg.SELECT(contentCatalogClock.Watermark).
+		FROM(contentCatalogClock).
+		WHERE(contentCatalogClock.Singleton)
+	if err := jetQueryRow(ctx, s.db, stmt).Scan(&watermark); err != nil {
 		return domain.MaterialSnapshot{}, err
 	}
 	if input.Watermark != nil {
@@ -140,21 +160,39 @@ func (s *ContentItemStore) SnapshotMaterials(ctx context.Context, input domain.M
 		}
 		watermark = *input.Watermark
 	}
-	const query = `
-		WITH page AS (
-		    SELECT material_id FROM content_catalog_materials
-		    WHERE material_id > $1 AND first_version <= $2 ORDER BY material_id LIMIT $3
-		)
-		SELECT p.material_id, v.revision_id, v.version, v.tombstone, v.metadata, v.activity_occurred_at
-		FROM page AS p JOIN LATERAL (
-		    SELECT revision_id, version, tombstone, metadata, activity_occurred_at FROM content_catalog_versions
-		    WHERE material_id = p.material_id AND version <= $2 ORDER BY version DESC LIMIT 1
-		) AS v ON true ORDER BY p.material_id`
 	after := input.AfterID
 	if after == "" {
 		after = uuid.Nil.String()
 	}
-	rows, err := s.db.Query(ctx, query, after, watermark, input.PageSize+1)
+	pageCTE := pg.CTE("page", pg.StringColumn("material_id")).AS(pg.SELECT(contentCatalogMaterials.MaterialID).
+		FROM(contentCatalogMaterials).
+		WHERE(contentCatalogMaterials.MaterialID.GT(uuidParam(after)).
+			AND(contentCatalogMaterials.FirstVersion.LT_EQ(pg.Int64(watermark)))).
+		ORDER_BY(contentCatalogMaterials.MaterialID.ASC()).FETCH_FIRST(pg.Int(int64(input.PageSize + 1))).ROWS_ONLY())
+	proposalTable := pageCTE.ALIAS("p")
+	vPage := pg.LATERAL(pg.SELECT(
+		contentCatalogVersions.RevisionID.AS("revision_id"),
+		contentCatalogVersions.Version.AS("version"),
+		contentCatalogVersions.Tombstone.AS("tombstone"),
+		contentCatalogVersions.Metadata.AS("metadata"),
+		contentCatalogVersions.ActivityOccurredAt.AS("activity_occurred_at"),
+	).
+		FROM(contentCatalogVersions).
+		WHERE(contentCatalogVersions.MaterialID.EQ(pg.StringColumn("material_id").From(proposalTable)).
+			AND(contentCatalogVersions.Version.LT_EQ(pg.Int64(watermark)))).
+		ORDER_BY(contentCatalogVersions.Version.DESC()).LIMIT(1)).AS("v")
+	query := pg.WITH(pageCTE)(pg.SELECT(
+		pg.StringColumn("material_id").From(proposalTable),
+		pg.StringColumn("revision_id").From(vPage),
+		pg.IntegerColumn("version").From(vPage),
+		pg.BoolColumn("tombstone").From(vPage),
+		pg.StringColumn("metadata").From(vPage),
+		pg.TimestampzColumn("activity_occurred_at").From(vPage),
+	).
+		FROM(proposalTable.
+			INNER_JOIN(vPage, sqlTrue)).
+		ORDER_BY(pg.StringColumn("material_id").From(proposalTable).ASC()))
+	rows, err := jetQuery(ctx, s.db, query)
 	if err != nil {
 		return domain.MaterialSnapshot{}, err
 	}
@@ -183,11 +221,14 @@ func (s *ContentItemStore) SnapshotMaterials(ctx context.Context, input domain.M
 
 func (s *ContentItemStore) ConfirmMaterialRead(ctx context.Context, input domain.ConfirmMaterialReadInput) error {
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		const lock = `
-			SELECT published_revision_id FROM content_items
-			WHERE id = $1 AND status = 'published' AND NOT moderation_hidden AND published_revision_id IS NOT NULL FOR SHARE`
 		var revision string
-		err := tx.QueryRow(ctx, lock, input.MaterialID).Scan(&revision)
+		lock := pg.SELECT(contentItems.PublishedRevisionID).
+			FROM(contentItems).
+			WHERE(contentItems.ID.EQ(uuidParam(input.MaterialID)).
+				AND(contentItems.Status.EQ(publishedState)).
+				AND(pg.NOT(contentItems.ModerationHidden)).
+				AND(contentItems.PublishedRevisionID.IS_NOT_NULL())).FOR(pg.SHARE())
+		err := jetQueryRow(ctx, tx, lock).Scan(&revision)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return service.ErrNotFound
 		}
@@ -197,16 +238,19 @@ func (s *ContentItemStore) ConfirmMaterialRead(ctx context.Context, input domain
 		if input.RevisionID != revision {
 			return service.ErrRevisionConflict
 		}
-		const insert = `
-			INSERT INTO content_read_confirmations (material_id, revision_id, user_id)
-			VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`
-		tag, err := tx.Exec(ctx, insert, input.MaterialID, input.RevisionID, input.ActorID)
+		insert := contentReadConfirmations.INSERT(contentReadConfirmations.MaterialID, contentReadConfirmations.RevisionID, contentReadConfirmations.UserID).
+			VALUES(uuidParam(input.MaterialID), uuidParam(input.RevisionID), uuidParam(input.ActorID)).
+			ON_CONFLICT().DO_NOTHING()
+		tag, err := jetExec(ctx, tx, insert)
 		if err != nil || tag.RowsAffected() == 0 || s.activity.learning == "" {
 			return err
 		}
-		const latest = `SELECT version FROM content_catalog_versions WHERE material_id = $1 ORDER BY version DESC LIMIT 1`
 		var version int64
-		if err = tx.QueryRow(ctx, latest, input.MaterialID).Scan(&version); err != nil {
+		latest := pg.SELECT(contentCatalogVersions.Version).
+			FROM(contentCatalogVersions).
+			WHERE(contentCatalogVersions.MaterialID.EQ(uuidParam(input.MaterialID))).
+			ORDER_BY(contentCatalogVersions.Version.DESC()).LIMIT(1)
+		if err = jetQueryRow(ctx, tx, latest).Scan(&version); err != nil {
 			return err
 		}
 		event := newActivity(activity.MaterialReadConfirmed, input.MaterialID, input.RevisionID, version,

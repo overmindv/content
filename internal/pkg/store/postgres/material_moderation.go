@@ -4,18 +4,21 @@ import (
 	"context"
 	"errors"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/overmindv/content/internal/pkg/domain"
 	"github.com/overmindv/content/internal/pkg/service"
 	"github.com/overmindv/content/pkg/api/activity"
 )
 
-const materialModerationQuery = `
-	SELECT published_revision_id, moderation_version, moderation_hidden
-	FROM content_items WHERE id = $1 AND status = 'published' AND published_revision_id IS NOT NULL`
-
 func (s *ContentItemStore) GetMaterialModeration(ctx context.Context, id string) (domain.MaterialModeration, error) {
-	return readModeration(s.db.QueryRow(ctx, materialModerationQuery, id), id)
+	stmt := pg.SELECT(contentItems.PublishedRevisionID, contentItems.ModerationVersion, contentItems.ModerationHidden).
+		FROM(contentItems).
+		WHERE(contentItems.ID.EQ(uuidParam(id)).
+			AND(contentItems.Status.EQ(publishedState)).
+			AND(contentItems.PublishedRevisionID.IS_NOT_NULL()))
+
+	return readModeration(jetQueryRow(ctx, s.db, stmt), id)
 }
 
 func readModeration(row scanner, id string) (domain.MaterialModeration, error) {
@@ -34,7 +37,12 @@ func readModeration(row scanner, id string) (domain.MaterialModeration, error) {
 func (s *ContentItemStore) SetMaterialModeration(ctx context.Context, input domain.SetMaterialModerationInput) (domain.MaterialModeration, error) {
 	var value domain.MaterialModeration
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		current, err := readModeration(tx.QueryRow(ctx, materialModerationQuery+` FOR UPDATE`, input.MaterialID), input.MaterialID)
+		stmt := pg.SELECT(contentItems.PublishedRevisionID, contentItems.ModerationVersion, contentItems.ModerationHidden).
+			FROM(contentItems).
+			WHERE(contentItems.ID.EQ(uuidParam(input.MaterialID)).
+				AND(contentItems.Status.EQ(publishedState)).
+				AND(contentItems.PublishedRevisionID.IS_NOT_NULL())).FOR(pg.UPDATE())
+		current, err := readModeration(jetQueryRow(ctx, tx, stmt), input.MaterialID)
 		if err != nil {
 			return err
 		}
@@ -45,15 +53,34 @@ func (s *ContentItemStore) SetMaterialModeration(ctx context.Context, input doma
 			return service.ErrInvalidState
 		}
 
-		const update = `
-			WITH changed AS (
-			    UPDATE content_items SET moderation_hidden = $2, moderation_version = moderation_version + 1
-			    WHERE id = $1 RETURNING published_revision_id, moderation_version, moderation_hidden
-			)
-			INSERT INTO content_moderation_audit (material_id, version, published_revision_id, actor_id, hidden, reason)
-			SELECT $1, moderation_version, published_revision_id, $3, moderation_hidden, $4 FROM changed
-			RETURNING published_revision_id, version, hidden`
-		value, err = readModeration(tx.QueryRow(ctx, update, input.MaterialID, input.Hidden, input.ActorID, input.Reason), input.MaterialID)
+		changedCTE := pg.CTE(
+			"changed",
+			pg.StringColumn("published_revision_id"),
+			pg.IntegerColumn("moderation_version"),
+			pg.BoolColumn("moderation_hidden"),
+		).AS(contentItems.UPDATE(contentItems.ModerationHidden, contentItems.ModerationVersion).
+			SET(pg.Bool(input.Hidden), contentItems.ModerationVersion.ADD(sqlOne)).
+			WHERE(contentItems.ID.EQ(uuidParam(input.MaterialID))).
+			RETURNING(contentItems.PublishedRevisionID, contentItems.ModerationVersion, contentItems.ModerationHidden))
+		update := pg.WITH(changedCTE)(contentModerationAudit.INSERT(
+			contentModerationAudit.MaterialID,
+			contentModerationAudit.Version,
+			contentModerationAudit.PublishedRevisionID,
+			contentModerationAudit.ActorID,
+			contentModerationAudit.Hidden,
+			contentModerationAudit.Reason,
+		).
+			QUERY(pg.SELECT(
+				uuidParam(input.MaterialID),
+				pg.IntegerColumn("moderation_version").From(changedCTE),
+				pg.StringColumn("published_revision_id").From(changedCTE),
+				uuidParam(input.ActorID),
+				pg.BoolColumn("moderation_hidden").From(changedCTE),
+				pg.Text(input.Reason),
+			).
+				FROM(changedCTE)).
+			RETURNING(contentModerationAudit.PublishedRevisionID, contentModerationAudit.Version, contentModerationAudit.Hidden))
+		value, err = readModeration(jetQueryRow(ctx, tx, update), input.MaterialID)
 		if err != nil {
 			return err
 		}

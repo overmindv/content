@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -101,59 +102,52 @@ func (s *ContentItemStore) Create(ctx context.Context, input domain.CreateConten
 	itemID := uuid.NewString()
 	revisionID := uuid.NewString()
 
-	const insertItem = `
-		INSERT INTO content_items (
-			id,
-			type,
-			status,
-			title,
-			slug,
-			description,
-			created_by,
-			updated_by
+	insertItem := contentItems.INSERT(
+		contentItems.ID,
+		contentItems.Type,
+		contentItems.Status,
+		contentItems.Title,
+		contentItems.Slug,
+		contentItems.Description,
+		contentItems.CreatedBy,
+		contentItems.UpdatedBy,
+	).
+		VALUES(
+			uuidParam(itemID),
+			pg.Text(string(input.Type)),
+			draftState,
+			pg.Text(input.Title),
+			pg.Text(input.Slug),
+			pg.Text(input.Description),
+			uuidParam(nullableString(input.CreatedBy)),
+			uuidParam(nullableString(input.CreatedBy)),
 		)
-		VALUES ($1, $2, 'draft', $3, $4, $5, $6, $6)
-	`
-
-	_, err = tx.Exec(
-		ctx,
-		insertItem,
-		itemID,
-		input.Type,
-		input.Title,
-		input.Slug,
-		input.Description,
-		nullableString(input.CreatedBy),
-	)
+	_, err = jetExec(ctx, tx, insertItem)
 	if err != nil {
 		return domain.ContentItem{}, err
 	}
 
-	const insertRevision = `
-		INSERT INTO content_revisions (
-			id,
-			content_item_id,
-			revision,
-			format,
-			source,
-			source_hash,
-			message,
-			created_by
+	insertRevision := contentRevisions.INSERT(
+		contentRevisions.ID,
+		contentRevisions.ContentItemID,
+		contentRevisions.Revision,
+		contentRevisions.Format,
+		contentRevisions.Source,
+		contentRevisions.SourceHash,
+		contentRevisions.Message,
+		contentRevisions.CreatedBy,
+	).
+		VALUES(
+			uuidParam(revisionID),
+			uuidParam(itemID),
+			sqlOne,
+			pg.Text(string(input.Format)),
+			pg.Text(input.Source),
+			pg.CAST(valueParam(hashSource(input.Source))).AS_TEXT(),
+			pg.Text(input.Message),
+			uuidParam(nullableString(input.CreatedBy)),
 		)
-		VALUES ($1, $2, 1, $3, $4, $5, $6, $7)
-	`
-
-	_, err = tx.Exec(
-		ctx,
-		insertRevision,
-		revisionID,
-		itemID,
-		input.Format,
-		input.Source,
-		hashSource(input.Source),
-		input.Message,
-		nullableString(input.CreatedBy),
-	)
+	_, err = jetExec(ctx, tx, insertRevision)
 	if err != nil {
 		return domain.ContentItem{}, err
 	}
@@ -175,14 +169,10 @@ func (s *ContentItemStore) Create(ctx context.Context, input domain.CreateConten
 		}
 	}
 
-	const updateCurrentRevision = `
-		UPDATE content_items
-		SET current_revision_id = $2,
-		    updated_at = NOW()
-		WHERE id = $1
-	`
-
-	if _, err = tx.Exec(ctx, updateCurrentRevision, itemID, revisionID); err != nil {
+	updateCurrentRevision := contentItems.UPDATE(contentItems.CurrentRevisionID, contentItems.UpdatedAt).
+		SET(uuidParam(revisionID), pg.NOW()).
+		WHERE(contentItems.ID.EQ(uuidParam(itemID)))
+	if _, err = jetExec(ctx, tx, updateCurrentRevision); err != nil {
 		return domain.ContentItem{}, err
 	}
 
@@ -212,9 +202,9 @@ func (s *ContentItemStore) enqueueContentItem(ctx context.Context, execer execer
 	if err != nil {
 		return fmt.Errorf("marshal content item event: %w", err)
 	}
-	if _, err = execer.Exec(ctx, `
-		INSERT INTO outbox (topic, message_key, message_value)
-		VALUES ($1, $2, $3)`, s.outboxTopic, item.ID, payload); err != nil {
+	stmt := outbox.INSERT(outbox.Topic, outbox.MessageKey, outbox.MessageValue).
+		VALUES(pg.Text(s.outboxTopic), pg.Text(item.ID), pg.Bytea(payload))
+	if _, err = jetExec(ctx, execer, stmt); err != nil {
 		return fmt.Errorf("insert content item event into outbox: %w", err)
 	}
 
@@ -230,9 +220,9 @@ func (s *ContentItemStore) enqueueContentRevision(ctx context.Context, execer ex
 	if err != nil {
 		return fmt.Errorf("marshal content revision event: %w", err)
 	}
-	if _, err = execer.Exec(ctx, `
-		INSERT INTO outbox (topic, message_key, message_value)
-		VALUES ($1, $2, $3)`, s.outboxTopic, revision.ContentItemID, payload); err != nil {
+	stmt := outbox.INSERT(outbox.Topic, outbox.MessageKey, outbox.MessageValue).
+		VALUES(pg.Text(s.outboxTopic), pg.Text(revision.ContentItemID), pg.Bytea(payload))
+	if _, err = jetExec(ctx, execer, stmt); err != nil {
 		return fmt.Errorf("insert content revision event into outbox: %w", err)
 	}
 
@@ -243,44 +233,52 @@ func (s *ContentItemStore) Get(ctx context.Context, id, actorID string) (domain.
 	return s.get(ctx, s.db, id, actorID)
 }
 
-const visibleContentItems = `
-		SELECT
-			i.id,
-			i.type,
-			i.status,
-			i.title,
-			i.slug,
-			i.description,
-			r.id,
-			i.published_revision_id,
-			i.created_by,
-			CASE WHEN i.created_by = $1 THEN i.updated_by ELSE r.created_by END,
-			i.created_at,
-			CASE WHEN i.created_by = $1 THEN i.updated_at
-			     ELSE COALESCE(GREATEST(i.published_at, r.created_at), i.created_at) END,
-			i.published_at,
-			i.archived_at,
-			i.estimated_minutes,
-			i.learning_outcomes,
-			` + catalogTopicIDs + `,
-			r.id,
-			r.content_item_id,
-			r.revision,
-			r.format,
-			r.source,
-			r.source_hash,
-			r.message,
-			r.created_by,
-			r.created_at,
-			r.restored_from_revision_id
-		FROM content_items i
-		LEFT JOIN content_revisions r ON r.content_item_id = i.id
-		    AND r.id = CASE WHEN i.created_by = $1 THEN i.current_revision_id ELSE i.published_revision_id END
-		WHERE (i.created_by = $1 OR (i.status = 'published' AND NOT i.moderation_hidden AND r.id IS NOT NULL))
-	`
+func visibleContentItems(actorID string, condition pg.BoolExpression) pg.SelectStatement {
+	itemTable := contentItems
+	revisionTable := contentRevisions.AS("r")
+	actorIsOwner := itemTable.CreatedBy.EQ(uuidParam(nullableString(actorID)))
+
+	return pg.SELECT(
+		itemTable.ID,
+		itemTable.Type,
+		itemTable.Status,
+		itemTable.Title,
+		itemTable.Slug,
+		itemTable.Description,
+		revisionTable.ID,
+		itemTable.PublishedRevisionID,
+		itemTable.CreatedBy,
+		pg.CASE().WHEN(actorIsOwner).THEN(itemTable.UpdatedBy).ELSE(revisionTable.CreatedBy),
+		itemTable.CreatedAt,
+		pg.CASE().WHEN(actorIsOwner).THEN(itemTable.UpdatedAt).ELSE(pg.COALESCE(pg.GREATEST(itemTable.PublishedAt, revisionTable.CreatedAt), itemTable.CreatedAt)),
+		itemTable.PublishedAt,
+		itemTable.ArchivedAt,
+		itemTable.EstimatedMinutes,
+		itemTable.LearningOutcomes,
+		catalogTopicIDs(itemTable.ID),
+		revisionTable.ID,
+		revisionTable.ContentItemID,
+		revisionTable.Revision,
+		revisionTable.Format,
+		revisionTable.Source,
+		revisionTable.SourceHash,
+		revisionTable.Message,
+		revisionTable.CreatedBy,
+		revisionTable.CreatedAt,
+		revisionTable.RestoredFromRevisionID,
+	).
+		FROM(itemTable.
+			LEFT_JOIN(revisionTable, revisionTable.ContentItemID.EQ(itemTable.ID).
+				AND(revisionTable.ID.EQ(pg.StringExp(pg.CASE().WHEN(actorIsOwner).THEN(itemTable.CurrentRevisionID).ELSE(itemTable.PublishedRevisionID)))))).
+		WHERE(actorIsOwner.
+			OR(itemTable.Status.EQ(publishedState).
+				AND(pg.NOT(itemTable.ModerationHidden)).
+				AND(revisionTable.ID.IS_NOT_NULL())).AND(condition))
+}
 
 func (s *ContentItemStore) List(ctx context.Context, actorID string) ([]domain.ContentItem, error) {
-	rows, err := s.db.Query(ctx, visibleContentItems+` ORDER BY i.created_at DESC`, nullableString(actorID))
+	stmt := visibleContentItems(actorID, sqlTrue).ORDER_BY(contentItems.CreatedAt.DESC())
+	rows, err := jetQuery(ctx, s.db, stmt)
 	if err != nil {
 		return nil, err
 	}
@@ -316,18 +314,26 @@ func (s *ContentItemStore) Update(ctx context.Context, input domain.UpdateConten
 	defer func() {
 		_ = tx.Rollback(ctx)
 	}()
-	const query = `
-		UPDATE content_items
-		SET type = $2,
-		    title = $3,
-		    slug = $4,
-		    description = $5,
-		    updated_by = $6,
-		    updated_at = NOW()
-		WHERE id = $1 AND created_by = $6 AND status = 'draft'
-	`
-
-	tag, err := tx.Exec(ctx, query, input.ID, input.Type, input.Title, input.Slug, input.Description, nullableString(input.UpdatedBy))
+	query := contentItems.UPDATE(
+		contentItems.Type,
+		contentItems.Title,
+		contentItems.Slug,
+		contentItems.Description,
+		contentItems.UpdatedBy,
+		contentItems.UpdatedAt,
+	).
+		SET(
+			pg.Text(string(input.Type)),
+			pg.Text(input.Title),
+			pg.Text(input.Slug),
+			pg.Text(input.Description),
+			uuidParam(nullableString(input.UpdatedBy)),
+			pg.NOW(),
+		).
+		WHERE(contentItems.ID.EQ(uuidParam(input.ID)).
+			AND(contentItems.CreatedBy.EQ(uuidParam(nullableString(input.UpdatedBy)))).
+			AND(contentItems.Status.EQ(draftState)))
+	tag, err := jetExec(ctx, tx, query)
 	if err != nil {
 		return domain.ContentItem{}, err
 	}
@@ -385,10 +391,13 @@ func (s *ContentItemStore) ChangeState(ctx context.Context, input domain.ChangeC
 	if target == domain.ContentStatusPublished {
 		if current.status == domain.ContentStatusDraft {
 			var reviewing bool
-			if err = tx.QueryRow(ctx, `
-				SELECT EXISTS (SELECT 1 FROM content_change_proposals
-				               WHERE content_item_id = $1 AND author_id = $2 AND status = 'open' AND initial_publication)`,
-				input.ID, input.ActorID).Scan(&reviewing); err != nil {
+			stmt := pg.SELECT(pg.EXISTS(pg.SELECT(sqlOne).
+				FROM(contentChangeProposals).
+				WHERE(contentChangeProposals.ContentItemID.EQ(uuidParam(input.ID)).
+					AND(contentChangeProposals.AuthorID.EQ(uuidParam(input.ActorID))).
+					AND(contentChangeProposals.Status.EQ(openProposalState)).
+					AND(contentChangeProposals.InitialPublication))))
+			if err = jetQueryRow(ctx, tx, stmt).Scan(&reviewing); err != nil {
 				return domain.ContentItem{}, err
 			}
 			if reviewing {
@@ -408,17 +417,24 @@ func (s *ContentItemStore) ChangeState(ctx context.Context, input domain.ChangeC
 		}
 	}
 
-	const query = `
-		UPDATE content_items
-		SET status = $2,
-		    published_revision_id = CASE WHEN $2 = 'published' THEN current_revision_id ELSE published_revision_id END,
-		    published_at = CASE WHEN $2 = 'published' THEN NOW() ELSE published_at END,
-		    archived_at = CASE WHEN $2 = 'archived' THEN NOW() ELSE NULL END,
-		    updated_by = $3,
-		    updated_at = NOW()
-		WHERE id = $1
-	`
-	if _, err = tx.Exec(ctx, query, input.ID, target, input.ActorID); err != nil {
+	query := contentItems.UPDATE(
+		contentItems.Status,
+		contentItems.PublishedRevisionID,
+		contentItems.PublishedAt,
+		contentItems.ArchivedAt,
+		contentItems.UpdatedBy,
+		contentItems.UpdatedAt,
+	).
+		SET(
+			pg.Text(string(target)),
+			pg.CASE().WHEN(pg.Text(string(target)).EQ(publishedState)).THEN(contentItems.CurrentRevisionID).ELSE(contentItems.PublishedRevisionID),
+			pg.CASE().WHEN(pg.Text(string(target)).EQ(publishedState)).THEN(pg.NOW()).ELSE(contentItems.PublishedAt),
+			pg.CASE().WHEN(pg.Text(string(target)).EQ(archivedState)).THEN(pg.NOW()).ELSE(pg.NULL),
+			uuidParam(input.ActorID),
+			pg.NOW(),
+		).
+		WHERE(contentItems.ID.EQ(uuidParam(input.ID)))
+	if _, err = jetExec(ctx, tx, query); err != nil {
 		return domain.ContentItem{}, err
 	}
 	item, err := s.get(ctx, tx, input.ID, input.ActorID)
@@ -441,21 +457,23 @@ func (s *ContentItemStore) ChangeState(ctx context.Context, input domain.ChangeC
 }
 
 func validatePublication(ctx context.Context, tx pgx.Tx, itemID, revisionID string) error {
-	const query = `
-		SELECT r.format,
-		       CASE WHEN r.format = 'markdown' AND octet_length(r.source) <= $3 THEN r.source END,
-		       EXISTS (
-		           SELECT 1 FROM content_assets
-		           WHERE content_item_id = $1 AND revision_id = $2
-		           OFFSET $4
-		       )
-		FROM content_revisions r
-		WHERE r.content_item_id = $1 AND r.id = $2
-	`
 	var format domain.ContentFormat
 	var source *string
 	var tooManyAssets bool
-	err := tx.QueryRow(ctx, query, itemID, revisionID, validator.MaxSourceBytes, validator.MaxAssets).
+	revisionTable := contentRevisions.AS("r")
+	query := pg.SELECT(
+		revisionTable.Format,
+		pg.CASE().WHEN(revisionTable.Format.EQ(pg.NewEnumValue("markdown")).
+			AND(pg.OCTET_LENGTH(revisionTable.Source).LT_EQ(pg.CAST(valueParam(validator.MaxSourceBytes)).AS_INTEGER()))).THEN(revisionTable.Source),
+		pg.EXISTS(pg.SELECT(sqlOne).
+			FROM(contentAssets).
+			WHERE(contentAssets.ContentItemID.EQ(uuidParam(itemID)).
+				AND(contentAssets.RevisionID.EQ(uuidParam(revisionID)))).OFFSET(int64(validator.MaxAssets))),
+	).
+		FROM(revisionTable).
+		WHERE(revisionTable.ContentItemID.EQ(uuidParam(itemID)).
+			AND(revisionTable.ID.EQ(uuidParam(revisionID))))
+	err := jetQueryRow(ctx, tx, query).
 		Scan(&format, &source, &tooManyAssets)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return service.ErrInvalidState
@@ -494,12 +512,9 @@ func (s *ContentItemStore) Delete(ctx context.Context, id, actorID string) (doma
 		return domain.ContentItem{}, err
 	}
 
-	const query = `
-		DELETE FROM content_items
-		WHERE id = $1
-	`
-
-	tag, err := tx.Exec(ctx, query, id)
+	query := contentItems.DELETE().
+		WHERE(contentItems.ID.EQ(uuidParam(id)))
+	tag, err := jetExec(ctx, tx, query)
 	if err != nil {
 		return domain.ContentItem{}, err
 	}
@@ -552,57 +567,51 @@ func (s *ContentItemStore) CreateRevision(ctx context.Context, input domain.Crea
 		return domain.ContentRevision{}, err
 	}
 
-	const nextRevision = `
-		SELECT COALESCE(MAX(revision), 0) + 1
-		FROM content_revisions
-		WHERE content_item_id = $1
-	`
-
 	var revisionNumber int
-	if err = tx.QueryRow(ctx, nextRevision, itemID).Scan(&revisionNumber); err != nil {
+	nextRevision := pg.SELECT(pg.IntExp(pg.COALESCE(pg.MAXi(contentRevisions.Revision), sqlZero)).ADD(sqlOne)).
+		FROM(contentRevisions).
+		WHERE(contentRevisions.ContentItemID.EQ(uuidParam(itemID)))
+	if err = jetQueryRow(ctx, tx, nextRevision).Scan(&revisionNumber); err != nil {
 		return domain.ContentRevision{}, err
 	}
 
 	revisionID := uuid.NewString()
-	const insertRevision = `
-		INSERT INTO content_revisions (
-			id,
-			content_item_id,
-			revision,
-			format,
-			source,
-			source_hash,
-			message,
-			created_by
+	insertRevision := contentRevisions.INSERT(
+		contentRevisions.ID,
+		contentRevisions.ContentItemID,
+		contentRevisions.Revision,
+		contentRevisions.Format,
+		contentRevisions.Source,
+		contentRevisions.SourceHash,
+		contentRevisions.Message,
+		contentRevisions.CreatedBy,
+	).
+		VALUES(
+			uuidParam(revisionID),
+			uuidParam(itemID),
+			pg.CAST(valueParam(revisionNumber)).AS_INTEGER(),
+			pg.Text(string(input.Format)),
+			pg.Text(input.Source),
+			pg.CAST(valueParam(hashSource(input.Source))).AS_TEXT(),
+			pg.Text(input.Message),
+			uuidParam(nullableString(input.CreatedBy)),
+		).
+		RETURNING(
+			contentRevisions.ID,
+			contentRevisions.ContentItemID,
+			contentRevisions.Revision,
+			contentRevisions.Format,
+			contentRevisions.Source,
+			contentRevisions.SourceHash,
+			contentRevisions.Message,
+			contentRevisions.CreatedBy,
+			contentRevisions.CreatedAt,
+			contentRevisions.RestoredFromRevisionID,
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		RETURNING id, content_item_id, revision, format, source, source_hash, message, created_by, created_at, restored_from_revision_id
-	`
-
-	revision, err := scanContentRevision(tx.QueryRow(
-		ctx,
-		insertRevision,
-		revisionID,
-		itemID,
-		revisionNumber,
-		input.Format,
-		input.Source,
-		hashSource(input.Source),
-		input.Message,
-		nullableString(input.CreatedBy),
-	))
+	revision, err := scanContentRevision(jetQueryRow(ctx, tx, insertRevision))
 	if err != nil {
 		return domain.ContentRevision{}, err
 	}
-
-	const updateItem = `
-		UPDATE content_items
-		SET current_revision_id = $2,
-		    updated_by = $3,
-		    title = COALESCE($4, title),
-		    updated_at = NOW()
-		WHERE id = $1
-	`
 
 	target := attachmentRevision{revisionID: revision.ID}
 	if err = s.saveRevisionAttachments(ctx, tx, itemID, input.CreatedBy,
@@ -615,22 +624,43 @@ func (s *ContentItemStore) CreateRevision(ctx context.Context, input domain.Crea
 	var title *string
 	if draft := input.DraftMetadata; draft != nil {
 		title = &draft.Title
-		if _, err = tx.Exec(ctx, "WITH "+replaceContentTopics, itemID, draft.TopicIDs); err != nil {
+		stmt := replaceContentTopics(itemID, draft.TopicIDs)
+		if _, err = jetExec(ctx, tx, stmt); err != nil {
 			return domain.ContentRevision{}, err
 		}
 	}
+	updateItem := contentItems.UPDATE(contentItems.CurrentRevisionID, contentItems.UpdatedBy, contentItems.Title, contentItems.UpdatedAt).
+		SET(
+			uuidParam(revision.ID),
+			uuidParam(nullableString(input.CreatedBy)),
+			pg.COALESCE(pg.CAST(valueParam(title)).AS_TEXT(), contentItems.Title),
+			pg.NOW(),
+		).
+		WHERE(contentItems.ID.EQ(uuidParam(itemID)))
 	if current.status == domain.ContentStatusDraft {
-		const saveAndClose = `WITH saved AS (` + updateItem + ` RETURNING id)
-			UPDATE content_change_proposals
-			SET status = 'closed', closed_at = statement_timestamp()
-			WHERE content_item_id = $1 AND author_id = $3 AND status = 'open' AND initial_publication
-			  AND EXISTS (SELECT 1 FROM saved)
-			RETURNING id, head_revision_id`
-		row := tx.QueryRow(ctx, saveAndClose, itemID, revision.ID, nullableString(input.CreatedBy), title)
+		savedCTE := pg.CTE("saved", pg.StringColumn("id")).AS(contentItems.UPDATE(contentItems.CurrentRevisionID, contentItems.UpdatedBy, contentItems.Title, contentItems.UpdatedAt).
+			SET(
+				uuidParam(revision.ID),
+				uuidParam(nullableString(input.CreatedBy)),
+				pg.COALESCE(pg.CAST(valueParam(title)).AS_TEXT(), contentItems.Title),
+				pg.NOW(),
+			).
+			WHERE(contentItems.ID.EQ(uuidParam(itemID))).
+			RETURNING(contentItems.ID))
+		saveAndClose := pg.WITH(savedCTE)(contentChangeProposals.UPDATE(contentChangeProposals.Status, contentChangeProposals.ClosedAt).
+			SET(closedProposalState, statementTime).
+			WHERE(contentChangeProposals.ContentItemID.EQ(uuidParam(itemID)).
+				AND(contentChangeProposals.AuthorID.EQ(uuidParam(nullableString(input.CreatedBy)))).
+				AND(contentChangeProposals.Status.EQ(openProposalState)).
+				AND(contentChangeProposals.InitialPublication).
+				AND(pg.EXISTS(pg.SELECT(sqlOne).
+					FROM(savedCTE)))).
+			RETURNING(contentChangeProposals.ID, contentChangeProposals.HeadRevisionID))
+		row := jetQueryRow(ctx, tx, saveAndClose)
 		if err = s.retireInvalidatedProposal(ctx, tx, row); err != nil {
 			return domain.ContentRevision{}, err
 		}
-	} else if _, err = tx.Exec(ctx, updateItem, itemID, revision.ID, nullableString(input.CreatedBy), title); err != nil {
+	} else if _, err = jetExec(ctx, tx, updateItem); err != nil {
 		return domain.ContentRevision{}, err
 	}
 
@@ -655,15 +685,26 @@ func (s *ContentItemStore) CreateRevision(ctx context.Context, input domain.Crea
 }
 
 func (s *ContentItemStore) ListRevisions(ctx context.Context, contentItemID, actorID string) ([]domain.ContentRevision, error) {
-	const query = `
-		SELECT id, content_item_id, revision, format, source, source_hash, message, created_by, created_at, restored_from_revision_id
-		FROM content_revisions
-		WHERE content_item_id = $1
-		  AND EXISTS (SELECT 1 FROM content_items WHERE id = $1 AND created_by = $2)
-		ORDER BY revision DESC
-	`
-
-	rows, err := s.db.Query(ctx, query, contentItemID, nullableString(actorID))
+	query := pg.SELECT(
+		contentRevisions.ID,
+		contentRevisions.ContentItemID,
+		contentRevisions.Revision,
+		contentRevisions.Format,
+		contentRevisions.Source,
+		contentRevisions.SourceHash,
+		contentRevisions.Message,
+		contentRevisions.CreatedBy,
+		contentRevisions.CreatedAt,
+		contentRevisions.RestoredFromRevisionID,
+	).
+		FROM(contentRevisions).
+		WHERE(contentRevisions.ContentItemID.EQ(uuidParam(contentItemID)).
+			AND(pg.EXISTS(pg.SELECT(sqlOne).
+				FROM(contentItems).
+				WHERE(contentItems.ID.EQ(uuidParam(contentItemID)).
+					AND(contentItems.CreatedBy.EQ(uuidParam(nullableString(actorID)))))))).
+		ORDER_BY(contentRevisions.Revision.DESC())
+	rows, err := jetQuery(ctx, s.db, query)
 	if err != nil {
 		return nil, err
 	}
@@ -686,14 +727,11 @@ func (s *ContentItemStore) ListRevisions(ctx context.Context, contentItemID, act
 	}
 
 	var exists bool
-	const existsQuery = `
-		SELECT EXISTS (
-			SELECT 1
-			FROM content_items
-			WHERE id = $1 AND created_by = $2
-		)
-	`
-	if err = s.db.QueryRow(ctx, existsQuery, contentItemID, nullableString(actorID)).Scan(&exists); err != nil {
+	existsQuery := pg.SELECT(pg.EXISTS(pg.SELECT(sqlOne).
+		FROM(contentItems).
+		WHERE(contentItems.ID.EQ(uuidParam(contentItemID)).
+			AND(contentItems.CreatedBy.EQ(uuidParam(nullableString(actorID)))))))
+	if err = jetQueryRow(ctx, s.db, existsQuery).Scan(&exists); err != nil {
 		return nil, err
 	}
 	if !exists {
@@ -719,15 +757,13 @@ func (item lockedContentItem) checkRevision(expected string) error {
 }
 
 func lockOwnedContentItem(ctx context.Context, tx pgx.Tx, id, actorID string) (lockedContentItem, error) {
-	const query = `
-		SELECT status, current_revision_id, published_revision_id, moderation_hidden
-		FROM content_items
-		WHERE id = $1 AND created_by = $2
-		FOR UPDATE
-	`
 	var item lockedContentItem
 	var current, published *string
-	err := tx.QueryRow(ctx, query, id, nullableString(actorID)).Scan(&item.status, &current, &published, &item.hidden)
+	query := pg.SELECT(contentItems.Status, contentItems.CurrentRevisionID, contentItems.PublishedRevisionID, contentItems.ModerationHidden).
+		FROM(contentItems).
+		WHERE(contentItems.ID.EQ(uuidParam(id)).
+			AND(contentItems.CreatedBy.EQ(uuidParam(nullableString(actorID))))).FOR(pg.UPDATE())
+	err := jetQueryRow(ctx, tx, query).Scan(&item.status, &current, &published, &item.hidden)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return lockedContentItem{}, service.ErrNotFound
 	}
@@ -741,8 +777,8 @@ func lockOwnedContentItem(ctx context.Context, tx pgx.Tx, id, actorID string) (l
 }
 
 func (s *ContentItemStore) get(ctx context.Context, queryer queryer, id, actorID string) (domain.ContentItem, error) {
-	const query = visibleContentItems + ` AND i.id = $2`
-	item, err := scanContentItem(queryer.QueryRow(ctx, query, nullableString(actorID), id))
+	query := visibleContentItems(actorID, contentItems.ID.EQ(uuidParam(id)))
+	item, err := scanContentItem(jetQueryRow(ctx, queryer, query))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.ContentItem{}, service.ErrNotFound
 	}
@@ -757,26 +793,20 @@ func (s *ContentItemStore) get(ctx context.Context, queryer queryer, id, actorID
 }
 
 func (s *ContentItemStore) attachTags(ctx context.Context, tx pgx.Tx, contentItemID string, tags []string) error {
-	const upsertTag = `
-		INSERT INTO tags (id, name, slug)
-		VALUES ($1, $2, $3)
-		ON CONFLICT (slug) DO UPDATE
-		SET name = EXCLUDED.name
-		RETURNING id
-	`
-	const attachTag = `
-		INSERT INTO content_tags (content_item_id, tag_id)
-		VALUES ($1, $2)
-		ON CONFLICT (content_item_id, tag_id) DO NOTHING
-	`
-
 	for _, tag := range tags {
 		slug := tagSlug(tag)
 		tagID := uuid.NewString()
-		if err := tx.QueryRow(ctx, upsertTag, tagID, tag, slug).Scan(&tagID); err != nil {
+		upsertTag := contentTagsLookup.INSERT(contentTagsLookup.ID, contentTagsLookup.Name, contentTagsLookup.Slug).
+			VALUES(uuidParam(tagID), pg.Text(tag), pg.Text(slug)).
+			ON_CONFLICT(contentTagsLookup.Slug).DO_UPDATE(pg.SET(contentTagsLookup.Name.SET(contentTagsLookup.EXCLUDED.Name))).
+			RETURNING(contentTagsLookup.ID)
+		if err := jetQueryRow(ctx, tx, upsertTag).Scan(&tagID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, attachTag, contentItemID, tagID); err != nil {
+		attachTag := contentTags.INSERT(contentTags.ContentItemID, contentTags.TagID).
+			VALUES(uuidParam(contentItemID), uuidParam(tagID)).
+			ON_CONFLICT(contentTags.ContentItemID, contentTags.TagID).DO_NOTHING()
+		if _, err := jetExec(ctx, tx, attachTag); err != nil {
 			return err
 		}
 	}
@@ -801,15 +831,14 @@ func (s *ContentItemStore) loadItemRelations(ctx context.Context, queryer querye
 }
 
 func (s *ContentItemStore) listTags(ctx context.Context, queryer queryer, contentItemID string) ([]domain.Tag, error) {
-	const query = `
-		SELECT t.id, t.name, t.slug, t.created_at
-		FROM tags t
-		JOIN content_tags ct ON ct.tag_id = t.id
-		WHERE ct.content_item_id = $1
-		ORDER BY t.name
-	`
-
-	rows, err := queryer.Query(ctx, query, contentItemID)
+	tagTable := contentTagsLookup.AS("t")
+	tagLinkTable := contentTags.AS("ct")
+	query := pg.SELECT(tagTable.ID, tagTable.Name, tagTable.Slug, tagTable.CreatedAt).
+		FROM(tagTable.
+			INNER_JOIN(tagLinkTable, tagLinkTable.TagID.EQ(tagTable.ID))).
+		WHERE(tagLinkTable.ContentItemID.EQ(uuidParam(contentItemID))).
+		ORDER_BY(tagTable.Name.ASC())
+	rows, err := jetQuery(ctx, queryer, query)
 	if err != nil {
 		return nil, err
 	}
@@ -829,14 +858,21 @@ func (s *ContentItemStore) listTags(ctx context.Context, queryer queryer, conten
 }
 
 func (s *ContentItemStore) listAssets(ctx context.Context, queryer queryer, contentItemID, revisionID string) ([]domain.ContentAsset, error) {
-	const query = `
-		SELECT id, content_item_id, revision_id, asset_id, kind, title, position, created_at
-		FROM content_assets
-		WHERE content_item_id = $1 AND revision_id = $2
-		ORDER BY position, id LIMIT $3
-	`
-
-	rows, err := queryer.Query(ctx, query, contentItemID, nullableString(revisionID), validator.MaxAssets)
+	query := pg.SELECT(
+		contentAssets.ID,
+		contentAssets.ContentItemID,
+		contentAssets.RevisionID,
+		contentAssets.AssetID,
+		contentAssets.Kind,
+		contentAssets.Title,
+		contentAssets.Position,
+		contentAssets.CreatedAt,
+	).
+		FROM(contentAssets).
+		WHERE(contentAssets.ContentItemID.EQ(uuidParam(contentItemID)).
+			AND(contentAssets.RevisionID.EQ(uuidParam(nullableString(revisionID))))).
+		ORDER_BY(contentAssets.Position.ASC(), contentAssets.ID.ASC()).FETCH_FIRST(pg.Int(int64(validator.MaxAssets))).ROWS_ONLY()
+	rows, err := jetQuery(ctx, queryer, query)
 	if err != nil {
 		return nil, err
 	}
