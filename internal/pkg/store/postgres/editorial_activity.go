@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/overmindv/content/internal/pkg/domain"
 	"github.com/overmindv/content/pkg/api/activity"
@@ -37,10 +38,11 @@ func (s *ContentItemStore) enqueueEditorialActivity(
 		}
 		ids[index], values[index] = event.EventID, value
 	}
-	const insert = `
-		INSERT INTO outbox (id, topic, message_key, message_value)
-		SELECT id, $1, $2, value FROM unnest($3::uuid[], $4::bytea[]) AS event (id, value)`
-	if _, err := tx.Exec(ctx, insert, topic, item.ID, ids, values); err != nil {
+	eventTable := pg.SELECT(pg.Func("unnest", uuidArray(ids)).AS("id"), pg.Func("unnest", pg.ArrayExp[pg.ByteaExpression](pg.CAST(valueParam(values)).AS("bytea[]"))).AS("value")).AsTable("event")
+	insert := outbox.INSERT(outbox.ID, outbox.Topic, outbox.MessageKey, outbox.MessageValue).
+		QUERY(pg.SELECT(pg.StringColumn("id").From(eventTable), pg.Text(topic), pg.Text(item.ID), pg.ByteaColumn("value").From(eventTable)).
+			FROM(eventTable))
+	if _, err := jetExec(ctx, tx, insert); err != nil {
 		return fmt.Errorf("enqueue editorial activity: %w", err)
 	}
 
