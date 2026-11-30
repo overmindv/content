@@ -18,8 +18,19 @@ type Config struct {
 }
 
 type ReviewCandidatesConfig struct {
+	URL     string
+	Token   string
+	Users   ReviewEndpointConfig
+	Ratings ReviewEndpointConfig
+}
+
+type ReviewEndpointConfig struct {
 	URL   string
 	Token string
+}
+
+func (c ReviewEndpointConfig) Configured() bool {
+	return c.URL != "" || c.Token != ""
 }
 
 type GRPCConfig struct {
@@ -47,6 +58,14 @@ func Load() Config {
 		ReviewCandidates: ReviewCandidatesConfig{
 			URL:   os.Getenv("CONTENT_REVIEW_CANDIDATES_URL"),
 			Token: os.Getenv("CONTENT_REVIEW_CANDIDATES_TOKEN"),
+			Users: ReviewEndpointConfig{
+				URL:   os.Getenv("CONTENT_REVIEW_USERS_URL"),
+				Token: os.Getenv("CONTENT_REVIEW_USERS_TOKEN"),
+			},
+			Ratings: ReviewEndpointConfig{
+				URL:   os.Getenv("CONTENT_REVIEW_RATINGS_URL"),
+				Token: os.Getenv("CONTENT_REVIEW_RATINGS_TOKEN"),
+			},
 		},
 		GRPC: GRPCConfig{
 			Addr:            env("GRPC_ADDR", ":9090"),
