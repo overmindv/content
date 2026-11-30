@@ -34,11 +34,6 @@ func Build(app *parker.App) error {
 	if activityErr != nil {
 		return activityErr
 	}
-	reviewSource, sourceErr := reviewCandidateSource(cfg)
-	if sourceErr != nil {
-		return sourceErr
-	}
-
 	var topics service.TopicChecker
 	if cfg.EntitiesURL != "" {
 		client, err := external.NewTopicClient(cfg.EntitiesURL)
@@ -46,6 +41,10 @@ func Build(app *parker.App) error {
 			return err
 		}
 		topics = client
+	}
+	reviewSource, sourceErr := reviewCandidateSource(cfg, topics)
+	if sourceErr != nil {
+		return sourceErr
 	}
 
 	var media *external.MediaClient
@@ -123,17 +122,35 @@ type claimedOutbox interface {
 // Ограничиваем воркер публикацией, чтобы обновление Parker не включало очистку outbox.
 type publishingOutbox struct{ claimedOutbox }
 
-func reviewCandidateSource(cfg config.Config) (*external.ReviewCandidateClient, error) {
+func reviewCandidateSource(cfg config.Config, topics service.TopicChecker) (service.ReviewCandidateSource, error) {
 	source := cfg.ReviewCandidates
-	if source.URL == "" && source.Token == "" {
+	combined := source.URL != "" || source.Token != ""
+	separate := source.Users.Configured() || source.Ratings.Configured()
+	if !combined && !separate {
 		return nil, nil
 	}
-	if source.Token != "" && (source.Token == cfg.GRPC.ServiceToken ||
-		source.Token == cfg.GRPC.ModerationToken || source.Token == cfg.MediaToken) {
-		return nil, errors.New("review candidates require a distinct service token")
+	if combined && separate {
+		return nil, errors.New("configure either combined or separate review candidate sources")
+	}
+	seen := map[string]bool{
+		cfg.GRPC.ServiceToken: true, cfg.GRPC.ModerationToken: true,
+		cfg.GRPC.CatalogToken: true, cfg.MediaToken: true,
+	}
+	for _, token := range []string{source.Token, source.Users.Token, source.Ratings.Token} {
+		if token == "" {
+			continue
+		}
+		if seen[token] {
+			return nil, errors.New("review candidates require distinct service tokens")
+		}
+		seen[token] = true
 	}
 
-	return external.NewReviewCandidateClient(source.URL, source.Token)
+	if combined {
+		return external.NewReviewCandidateClient(source.URL, source.Token)
+	}
+
+	return external.NewReviewOwnerSource(topics, source.Users.URL, source.Users.Token, source.Ratings.URL, source.Ratings.Token)
 }
 
 func validateModerationConfig(cfg config.Config) error {

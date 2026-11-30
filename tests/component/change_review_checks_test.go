@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -23,6 +24,12 @@ import (
 
 //nolint:paralleltest // The worker claims from the component database queue.
 func TestReviewCheckWorker(t *testing.T) {
+	t.Run("combined", func(t *testing.T) { testReviewCheckWorker(t, false) })
+	t.Run("separate", func(t *testing.T) { testReviewCheckWorker(t, true) })
+}
+
+func testReviewCheckWorker(t *testing.T, separate bool) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	pool, err := pgxpool.NewWithConfig(ctx, testDatabaseConfig(t))
@@ -86,7 +93,12 @@ func TestReviewCheckWorker(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"topic_id": topic, "ranked_candidate_ids": ranked, "eligible_assignee_ids": eligible})
 	}))
 	defer source.Close()
-	client, err := external.NewReviewCandidateClient(source.URL, "fixture-review-candidates-service")
+	var client service.ReviewCandidateSource
+	if separate {
+		client = newSeparateReviewFixture(t, topic, owner, peer, third, &revoked, &unavailable)
+	} else {
+		client, err = external.NewReviewCandidateClient(source.URL, "fixture-review-candidates-service")
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,4 +259,65 @@ func TestReviewCheckWorker(t *testing.T) {
 	if !isScheduled(legacy) || isScheduled(proposal) {
 		t.Error("startup did not distinguish open and closed proposals")
 	}
+}
+
+func newSeparateReviewFixture(t *testing.T, topic, owner, peer, third string, revoked, unavailable *atomic.Bool) service.ReviewCandidateSource {
+	t.Helper()
+	type reviewIDs struct {
+		UserIDs []string `json:"user_ids"`
+	}
+	allowed := func(id string) bool { return id == owner || id == third || (id == peer && !revoked.Load()) }
+	grants := "/internal/review-grants/" + topic
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/topics/"+topic, func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{"id": topic, "status": "active"})
+	})
+	mux.HandleFunc("GET "+grants, func(w http.ResponseWriter, _ *http.Request) {
+		ids := slices.DeleteFunc([]string{owner, peer, third}, func(id string) bool { return !allowed(id) })
+		slices.Sort(ids)
+		_ = json.NewEncoder(w).Encode(reviewIDs{UserIDs: ids})
+	})
+	mux.HandleFunc("POST "+grants+"/check", func(w http.ResponseWriter, r *http.Request) {
+		var body reviewIDs
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+
+			return
+		}
+		body.UserIDs = slices.DeleteFunc(body.UserIDs, func(id string) bool { return !allowed(id) })
+		_ = json.NewEncoder(w).Encode(body)
+	})
+	mux.HandleFunc("POST /internal/review-scores/"+topic+"/lookup", func(w http.ResponseWriter, r *http.Request) {
+		if unavailable.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+
+			return
+		}
+		var body reviewIDs
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+
+			return
+		}
+		points := map[string]int{peer: 20, third: 10}
+		scores := make([]map[string]any, 0, len(body.UserIDs))
+		for _, id := range body.UserIDs {
+			scores = append(scores, map[string]any{"user_id": id, "points": points[id]})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"topic_id": topic, "scores": scores})
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	topics, err := external.NewTopicClient(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := external.NewReviewOwnerSource(
+		topics, server.URL, "fixture-users-review-grants-token", server.URL, "fixture-ratings-review-score-token",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return client
 }
