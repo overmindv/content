@@ -121,8 +121,11 @@ func (s *ContentItemStore) RestorePublishedRevision(ctx context.Context, input d
 		}
 		_, err = s.recordMaterialEvent(ctx, tx, updated, activity.MaterialCorrected,
 			activity.MaterialState{InvalidatedRevisionID: item.publishedRevisionID})
+		if err != nil {
+			return err
+		}
 
-		return err
+		return s.revokeEditorialRevision(ctx, tx, item.publishedRevisionID)
 	})
 	if err != nil {
 		return domain.ContentRevision{}, err

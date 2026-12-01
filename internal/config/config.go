@@ -15,6 +15,12 @@ type Config struct {
 	MediaURL         string
 	MediaToken       string
 	ReviewCandidates ReviewCandidatesConfig
+	EditorialScores  EditorialScoresConfig
+}
+
+type EditorialScoresConfig struct {
+	Mode  string
+	Token string
 }
 
 type ReviewCandidatesConfig struct {
@@ -55,6 +61,9 @@ func Load() Config {
 		EntitiesURL: os.Getenv("CONTENT_ENTITIES_URL"),
 		MediaURL:    os.Getenv("CONTENT_MEDIA_URL"),
 		MediaToken:  os.Getenv("CONTENT_MEDIA_TOKEN"),
+		EditorialScores: EditorialScoresConfig{
+			Mode: env("CONTENT_EDITORIAL_SCORES_MODE", "disabled"), Token: os.Getenv("CONTENT_EDITORIAL_SCORES_TOKEN"),
+		},
 		ReviewCandidates: ReviewCandidatesConfig{
 			URL:   os.Getenv("CONTENT_REVIEW_CANDIDATES_URL"),
 			Token: os.Getenv("CONTENT_REVIEW_CANDIDATES_TOKEN"),

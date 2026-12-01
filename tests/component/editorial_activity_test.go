@@ -16,7 +16,7 @@ import (
 
 func TestEditorialActivityUsesOnlyAcceptedRevision(t *testing.T) {
 	topic := "editorial-" + uuid.NewString()
-	f := newMergeFixture(t, postgres.WithEditorialActivity(topic))
+	f := newMergeFixture(t, postgres.WithEditorialActivity(topic), postgres.WithEditorialScores())
 	start := f.proposal(uuid.NewString(), "# Old review revision", nil)
 	previousReviewer := f.approve(start)
 	p, err := f.store.AppendChangeProposalRevision(t.Context(), domain.AppendChangeProposalRevisionInput{
@@ -65,6 +65,16 @@ func TestEditorialActivityUsesOnlyAcceptedRevision(t *testing.T) {
 	}
 	if replay, err := f.merge(p); err != nil || replay != merged {
 		t.Fatal("merge replay changed publication", err)
+	}
+	for _, reviewer := range []string{previousReviewer, revoked} {
+		if scoreFor(t, f, f.topic, reviewer) != 0 {
+			t.Error("an old or revoked review received points")
+		}
+	}
+	for _, reviewer := range []string{f.owner, changes, tiebreaker} {
+		if scoreFor(t, f, f.topic, reviewer) != 5 {
+			t.Error("counted review did not receive points")
+		}
 	}
 
 	var version int64

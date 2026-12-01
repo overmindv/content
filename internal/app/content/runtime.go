@@ -24,6 +24,10 @@ import (
 // берёт на себя parker.
 func Build(app *parker.App) error {
 	cfg := config.Load()
+	scoresEnabled, scoresErr := validateEditorialScores(cfg)
+	if scoresErr != nil {
+		return scoresErr
+	}
 	if err := validateModerationConfig(cfg); err != nil {
 		return err
 	}
@@ -70,10 +74,16 @@ func Build(app *parker.App) error {
 		postgres.WithMaterialActivity(activityTopics.Material, activityTopics.Learning),
 		postgres.WithEditorialActivity(activityTopics.Contribution),
 	}
+	if scoresEnabled {
+		options = append(options, postgres.WithEditorialScores())
+	}
 	if reviewSource != nil {
 		options = append(options, postgres.WithReviewCheckScheduling())
 	}
 	store := postgres.NewContentItemStore(pool, options...)
+	if scoresEnabled {
+		RegisterEditorialScoreLookup(app.HTTP(), store, cfg.EditorialScores.Token)
+	}
 	if reviewSource != nil {
 		worker := service.NewReviewCheckWorker(store, reviewSource)
 		app.AddRunnable("review-candidates", func(ctx context.Context) error {

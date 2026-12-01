@@ -48,6 +48,7 @@ type ContentItemStore struct {
 	outboxEnabled     bool
 	manageAttachments bool
 	scheduleReviews   bool
+	editorialScores   bool
 	activity          activityTopics
 }
 
