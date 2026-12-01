@@ -15,7 +15,9 @@ RUN --mount=type=cache,id=overmindv-gomod,target=/go/pkg/mod \
     CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/content ./cmd/content
 
 FROM alpine:3.22
-RUN apk add --no-cache ca-certificates wget && addgroup -S content && adduser -S content -G content
+RUN apk upgrade --no-cache \
+    && apk add --no-cache ca-certificates wget 'libcrypto3>=3.5.9-r2' 'libssl3>=3.5.9-r2' \
+    && addgroup -S content && adduser -S content -G content
 WORKDIR /app
 COPY --from=build /out/content /usr/local/bin/content
 COPY --from=build /workspace/migrations/schema /app/migrations
