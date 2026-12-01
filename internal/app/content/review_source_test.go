@@ -1,11 +1,47 @@
 package content
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/overmindv/content/internal/config"
 	"github.com/overmindv/content/internal/pkg/service/external"
+	contentpb "github.com/overmindv/content/pkg/api/content"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
+
+func TestContentRPCDoesNotAcceptReviewCandidates(t *testing.T) {
+	t.Parallel()
+	service := contentpb.File_api_content_content_proto.Services().ByName("ContentService")
+	if service == nil {
+		t.Fatal("Content service descriptor missing")
+	}
+	seen := make(map[protoreflect.FullName]bool)
+	var check func(protoreflect.MessageDescriptor)
+	check = func(message protoreflect.MessageDescriptor) {
+		if seen[message.FullName()] {
+			return
+		}
+		seen[message.FullName()] = true
+		for i := 0; i < message.Fields().Len(); i++ {
+			field := message.Fields().Get(i)
+			switch string(field.Name()) {
+			case "reviewer_id", "candidate_ids", "ranked_candidate_ids", "eligible_assignee_ids", "assignee_ids", "assignments":
+				t.Error("user request exposes reviewer assignment", message.FullName(), field.Name())
+			}
+			if field.Message() != nil {
+				check(field.Message())
+			}
+		}
+	}
+	for i := 0; i < service.Methods().Len(); i++ {
+		method := service.Methods().Get(i)
+		if strings.Contains(strings.ToLower(string(method.Name())), "assignreview") {
+			t.Error("user service exposes reviewer assignment")
+		}
+		check(method.Input())
+	}
+}
 
 func TestReviewCandidateSourceConfig(t *testing.T) {
 	t.Parallel()
