@@ -15,7 +15,7 @@ func (s *ContentItemStore) enqueueEditorialActivity(
 	ctx context.Context, tx pgx.Tx, item domain.ContentItem, version int64, proposalID string, proposal proposalMerge, review domain.ReviewRevisionStatus,
 ) error {
 	topic := s.activity.contribution
-	if topic == "" {
+	if topic == "" && !s.editorialScores {
 		return nil
 	}
 	payload := activity.EditorialContribution{
@@ -29,6 +29,12 @@ func (s *ContentItemStore) enqueueEditorialActivity(
 		}
 		payload.ReviewerID, payload.Decision = assignment.ReviewerID, string(assignment.Decision)
 		events = append(events, newActivity(activity.ReviewAccepted, item.ID, item.PublishedRevisionID, version, payload))
+	}
+	if err := s.recordEditorialAwards(ctx, tx, events); err != nil {
+		return err
+	}
+	if topic == "" {
+		return nil
 	}
 	ids, values := make([]string, len(events)), make([][]byte, len(events))
 	for index, event := range events {
