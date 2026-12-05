@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"unicode"
 
 	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
@@ -33,6 +34,11 @@ func replaceContentTopics(itemID string, topicIDs []string, ctes ...pg.CommonTab
 
 func (s *ContentItemStore) ListCatalog(ctx context.Context, filter domain.CatalogFilter, cursor *domain.CatalogCursor) ([]domain.CatalogEntry, error) {
 	query, args := catalogQuery(filter, cursor)
+	if filter.Search != "" {
+		// Селективность подстроки сильно различается: общий prepared plan может
+		// выбрать GIN для частого слова и прочитать весь индекс вместо первой страницы.
+		args = append([]any{pgx.QueryExecModeExec}, args...)
+	}
 	rows, err := s.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -52,8 +58,10 @@ func (s *ContentItemStore) ListCatalog(ctx context.Context, filter domain.Catalo
 func catalogQuery(filter domain.CatalogFilter, cursor *domain.CatalogCursor) (string, []any) {
 	item := contentItems.AS("i")
 	revision := contentRevisions
-	published := pg.EXISTS(pg.SELECT(sqlOne).FROM(revision).
-		WHERE(revision.ID.EQ(item.PublishedRevisionID).AND(revision.ContentItemID.EQ(item.ID))))
+	// PK гарантирует одну строку: scalar lookup не строит hash всех ревизий
+	// перед выдачей короткой страницы частого запроса.
+	published := pg.StringExp(scalar(pg.SELECT(revision.ContentItemID).FROM(revision).
+		WHERE(revision.ID.EQ(item.PublishedRevisionID)))).EQ(item.ID)
 	visible := item.Status.NOT_EQ(publishedState).AND(item.CreatedBy.EQ(uuidParam(nullableString(filter.ActorID)))).
 		OR(item.Status.EQ(publishedState).AND(pg.NOT(item.ModerationHidden)).AND(published))
 	if filter.TopicID != "" {
@@ -68,6 +76,11 @@ func catalogQuery(filter domain.CatalogFilter, cursor *domain.CatalogCursor) (st
 		visible = visible.AND(item.Status.EQ(pg.Text(string(filter.Status))))
 	}
 	if filter.Search != "" {
+		if hasCatalogTrigram(filter.Search) {
+			// Триграмма не совпадет с пустым заголовком. Этот предикат допускает GIN,
+			// а короткий поиск сохраняет обычный план и статистику title.
+			visible = visible.AND(item.Title.NOT_EQ(pg.NewEnumValue("")))
+		}
 		visible = visible.AND(pg.BoolExp(pg.CustomExpression(item.Title, pg.Token("ILIKE"), pg.Text("%"+filter.Search+"%"))))
 	}
 	if cursor != nil {
@@ -82,6 +95,23 @@ func catalogQuery(filter domain.CatalogFilter, cursor *domain.CatalogCursor) (st
 	).FROM(item).WHERE(visible).
 		ORDER_BY(item.CreatedAt.DESC(), item.ID.DESC()).
 		FETCH_FIRST(pg.Int(int64(filter.PageSize + 1))).ROWS_ONLY().Sql()
+}
+
+func hasCatalogTrigram(search string) bool {
+	consecutive := 0
+	for _, char := range search {
+		if !unicode.IsLetter(char) && !unicode.IsDigit(char) {
+			consecutive = 0
+
+			continue
+		}
+		consecutive++
+		if consecutive == 3 {
+			return true
+		}
+	}
+
+	return false
 }
 
 func catalogTopicIDs(itemID pg.StringExpression) pg.Expression {

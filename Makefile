@@ -6,6 +6,7 @@ GOOSE := $(LOCAL_BIN)/goose
 SERVICE_NAME := content
 DB_DSN ?= postgres://postgres:change-me@localhost:5432/content?sslmode=disable
 COMPONENT_TEST_DSN ?=
+MIGRATION_PGOPTIONS ?= -c lock_timeout=5s -c statement_timeout=15min
 MIGRATION_NAME ?= content_change
 PROTO_INCLUDE ?= /usr/include
 
@@ -18,7 +19,7 @@ test: ## Run unit tests
 	go test ./...
 
 ctest: ## Run component tests against a running PostgreSQL
-	COMPONENT_TEST_DSN="$(COMPONENT_TEST_DSN)" go test -tags=component ./internal/app/content ./tests/component/...
+	COMPONENT_TEST_DSN="$(COMPONENT_TEST_DSN)" go test -tags=component ./internal/app/content ./internal/pkg/store/postgres ./tests/component/...
 
 build: ## Build the service binary
 	go build ./...
@@ -27,10 +28,10 @@ db-status: ## Show schema migration status (via parker)
 	go run ./cmd/content migrate --dir migrations/schema --dsn "$(DB_DSN)" status
 
 db-up: ## Apply schema migrations (via parker)
-	go run ./cmd/content migrate --dir migrations/schema --dsn "$(DB_DSN)" up
+	PGOPTIONS="$${PGOPTIONS:-$(MIGRATION_PGOPTIONS)}" go run ./cmd/content migrate --dir migrations/schema --dsn "$(DB_DSN)" up
 
 db-down: ## Roll back the last schema migration (via parker)
-	go run ./cmd/content migrate --dir migrations/schema --dsn "$(DB_DSN)" down
+	PGOPTIONS="$${PGOPTIONS:-$(MIGRATION_PGOPTIONS)}" go run ./cmd/content migrate --dir migrations/schema --dsn "$(DB_DSN)" down
 
 db-create: $(GOOSE) ## Create a new schema migration file: make db-create MIGRATION_NAME=add_table
 	$(GOOSE) -dir migrations/schema create "$(MIGRATION_NAME)" sql
