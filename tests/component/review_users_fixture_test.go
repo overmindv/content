@@ -23,6 +23,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
 )
 
 const reviewUsersRef = "da32a0c01ee04ac02ea46564daabd8a63ba3c7e2"
@@ -84,8 +86,10 @@ func startReviewUsers(t *testing.T, pool *pgxpool.Pool, topic string) liveReview
 	}
 	query := database.Query()
 	query.Del("password")
-	query.Set("search_path", schema)
+	// Расширения Content лежат в public; таблицы Users остаются в собственной схеме.
+	query.Set("search_path", schema+",public")
 	database.RawQuery = query.Encode()
+	initializeReviewVersionTable(t, pool, schema, migrations)
 	catalog := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/ready":
@@ -161,6 +165,22 @@ func startReviewUsers(t *testing.T, pool *pgxpool.Pool, topic string) liveReview
 	fixture.Admin = fixture.authenticate(t, "login", map[string]any{"email": email, "password": password})
 
 	return fixture
+}
+
+func initializeReviewVersionTable(t *testing.T, pool *pgxpool.Pool, schema, migrations string) {
+	t.Helper()
+	config := pool.Config().ConnConfig.Copy()
+	// Сначала отдельная таблица версий, иначе search_path найдет goose_db_version Content.
+	config.RuntimeParams["search_path"] = schema
+	db := stdlib.OpenDB(*config)
+	defer func() { _ = db.Close() }()
+	provider, err := goose.NewProvider(goose.DialectPostgres, db, os.DirFS(migrations))
+	if err != nil {
+		t.Fatal("initialize Users version table", err)
+	}
+	if _, err = provider.GetDBVersion(t.Context()); err != nil {
+		t.Fatal("initialize Users version table", err)
+	}
 }
 
 func (u liveReviewUsers) authenticate(t *testing.T, operation string, input map[string]any) liveReviewActor {
