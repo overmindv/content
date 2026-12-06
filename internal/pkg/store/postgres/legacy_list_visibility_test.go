@@ -116,6 +116,27 @@ func TestLegacyListAssetLimitPerMaterial(t *testing.T) {
 
 type cancelLegacyTrace struct{ cancel context.CancelFunc }
 
+// Открытый snapshot не должен блокировать подготовку другой пустой fixture.
+func TestLegacyFixtureWithActiveSnapshot(t *testing.T) { //nolint:paralleltest // Snapshot не должен мешать online-миграциям соседних тестов.
+	store, _, _ := legacyFixture(t, 1, "small")
+	tx, err := store.db.BeginTx(t.Context(), pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	var count int
+	if err := tx.QueryRow(t.Context(), "SELECT count(*) FROM content_items").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	other, _, _ := legacyFixture(t, 1, "small")
+	if err := other.db.QueryRow(t.Context(), `SELECT count(*) FROM pg_index i
+		JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace
+		WHERE n.nspname=current_schema() AND i.indisvalid
+		AND c.relname IN ('outbox_lease_idx','outbox_material_time_lookup_idx')`).Scan(&count); err != nil || count != 2 {
+		t.Fatal("fixture indexes missing or invalid:", count, err)
+	}
+}
+
 func (s cancelLegacyTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
 	if strings.Contains(data.SQL, "legacy_tags") {
 		s.cancel()

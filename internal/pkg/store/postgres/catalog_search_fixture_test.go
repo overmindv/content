@@ -3,6 +3,7 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -26,6 +27,12 @@ type searchFixture struct {
 }
 
 func newSearchFixture(tb testing.TB, seed bool) *searchFixture {
+	tb.Helper()
+
+	return newSearchFixtureWithOfflineIndexes(tb, seed, false)
+}
+
+func newSearchFixtureWithOfflineIndexes(tb testing.TB, seed, offlineIndexes bool) *searchFixture {
 	tb.Helper()
 	config, err := pgxpool.ParseConfig(os.Getenv("COMPONENT_TEST_DSN"))
 	if err != nil || !strings.HasSuffix(config.ConnConfig.Database, "_test") {
@@ -78,6 +85,14 @@ func newSearchFixture(tb testing.TB, seed bool) *searchFixture {
 		data, readErr := os.ReadFile(filepath.Join("../../../../migrations/schema", file.Name()))
 		if readErr != nil {
 			tb.Fatal(readErr)
+		}
+		if offlineIndexes && (file.Name() == "00015_outbox_lease_index.sql" || file.Name() == "00018_material_time_outbox_lookup.sql") {
+			// Пустая private-схема не требует online DDL, которое ждет чужие snapshots.
+			before := []byte("CREATE INDEX CONCURRENTLY ")
+			if bytes.Count(data, before) != 1 {
+				tb.Fatal("unexpected fixture index migration:", file.Name())
+			}
+			data = bytes.Replace(data, before, []byte("CREATE INDEX "), 1)
 		}
 		if writeErr := destination.WriteFile(file.Name(), data, 0600); writeErr != nil {
 			tb.Fatal(writeErr)

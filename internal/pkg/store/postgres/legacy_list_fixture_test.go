@@ -24,7 +24,7 @@ func (*legacyTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndD
 
 func legacyFixture(tb testing.TB, count int, source string) (*ContentItemStore, *legacyTrace, string) {
 	tb.Helper()
-	f := newSearchFixture(tb, false)
+	f := newSearchFixtureWithOfflineIndexes(tb, false, true)
 	cfg := f.pool.Config().Copy()
 	trace := &legacyTrace{}
 	cfg.ConnConfig.Tracer = trace

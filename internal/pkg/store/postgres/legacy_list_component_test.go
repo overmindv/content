@@ -57,9 +57,10 @@ func TestLegacyListCompatibility(t *testing.T) {
 func TestLegacyListLimitsBeforePayload(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name  string
-		count int
-		sql   string
+		name   string
+		count  int
+		topics int
+		sql    string
 	}{
 		{name: "count", count: 101},
 		{name: "source", count: 1, sql: "UPDATE content_revisions SET source=repeat('x',3*1024*1024)"},
@@ -70,12 +71,19 @@ func TestLegacyListLimitsBeforePayload(t *testing.T) {
 		{name: "source_hash", count: 1, sql: "UPDATE content_revisions SET source_hash=repeat('x',3*1024*1024)"},
 		{name: "message", count: 1, sql: "UPDATE content_revisions SET message=repeat('x',3*1024*1024)"},
 		{name: "outcome", count: 1, sql: "UPDATE content_items SET learning_outcomes=ARRAY[repeat('x',3*1024*1024)]"},
-		{name: "topics", count: 1, sql: `INSERT INTO content_item_topics(content_item_id,topic_id)
-			SELECT c.id,md5('oversized-topic-'||g)::uuid FROM content_items c CROSS JOIN generate_series(1,65537) g`},
+		{name: "topics", count: 1, topics: 65537},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			store, trace, author := legacyFixture(t, tc.count, "small")
+			// Короткие INSERT не удерживают snapshot на всю большую fixture.
+			for first := 1; first <= tc.topics; first += 4096 {
+				if _, err := store.db.Exec(t.Context(), `INSERT INTO content_item_topics(content_item_id,topic_id)
+					SELECT c.id,md5('oversized-topic-'||g)::uuid FROM content_items c
+					CROSS JOIN generate_series($1::integer,$2::integer) g`, first, min(first+4095, tc.topics)); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if tc.sql != "" {
 				if _, err := store.db.Exec(t.Context(), tc.sql); err != nil {
 					t.Fatal(err)
