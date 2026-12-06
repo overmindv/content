@@ -182,5 +182,13 @@ func (s *Server) ListContentRevisions(ctx context.Context, req *contentpb.ListCo
 		return nil, toStatusError(err)
 	}
 
-	return &contentpb.ListContentRevisionsResponse{Revisions: mapper.ToProtoRevisions(revisions)}, nil
+	if len(revisions) > service.LegacyRevisionListMaxItems {
+		return nil, toStatusError(service.ErrLegacyRevisionListLimit)
+	}
+	response := &contentpb.ListContentRevisionsResponse{Revisions: mapper.ToProtoRevisions(revisions)}
+	if proto.Size(response) > service.LegacyRevisionListMaxBytes {
+		return nil, toStatusError(service.ErrLegacyRevisionListLimit)
+	}
+
+	return response, nil
 }
