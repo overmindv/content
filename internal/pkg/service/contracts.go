@@ -11,7 +11,13 @@ import (
 // outbox (в той же транзакции, что и бизнес-изменение), поэтому сервис не держит
 // собственного publisher-контракта.
 
+const (
+	LegacyContentListMaxItems = 100
+	LegacyContentListMaxBytes = 2 << 20
+)
+
 var (
+	ErrLegacyContentListLimit    = errors.New("legacy content list exceeds limits; use ListContentCatalog")
 	ErrNotFound                  = errors.New("content item not found")
 	ErrRevisionConflict          = errors.New("current revision changed")
 	ErrMergeConflict             = errors.New("MERGE_CONFLICT")

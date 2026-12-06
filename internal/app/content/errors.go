@@ -19,6 +19,8 @@ func toStatusError(err error) error {
 	case errors.Is(err, service.ErrNotFound), errors.Is(err, service.ErrProposalNotFound), errors.Is(err, service.ErrProposalRevisionNotFound),
 		errors.Is(err, service.ErrReviewThreadNotFound), errors.Is(err, service.ErrPublishedRevisionNotFound):
 		return status.Error(codes.NotFound, err.Error())
+	case errors.Is(err, service.ErrLegacyContentListLimit):
+		return status.Error(codes.ResourceExhausted, service.ErrLegacyContentListLimit.Error())
 	case errors.Is(err, service.ErrProposalDiffBusy):
 		return status.Error(codes.ResourceExhausted, err.Error())
 	case errors.Is(err, service.ErrProposalExists), errors.Is(err, service.ErrReviewDecisionExists):

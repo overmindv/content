@@ -7,6 +7,7 @@ import (
 	"github.com/overmindv/content/internal/pkg/domain"
 	"github.com/overmindv/content/internal/pkg/service"
 	contentpb "github.com/overmindv/content/pkg/api/content"
+	"google.golang.org/protobuf/proto"
 )
 
 type Server struct {
@@ -86,7 +87,15 @@ func (s *Server) ListContentItems(ctx context.Context, _ *contentpb.ListContentI
 		return nil, toStatusError(err)
 	}
 
-	return &contentpb.ListContentItemsResponse{Items: mapper.ToProtoList(items)}, nil
+	if len(items) > service.LegacyContentListMaxItems {
+		return nil, toStatusError(service.ErrLegacyContentListLimit)
+	}
+	response := &contentpb.ListContentItemsResponse{Items: mapper.ToProtoList(items)}
+	if proto.Size(response) > service.LegacyContentListMaxBytes {
+		return nil, toStatusError(service.ErrLegacyContentListLimit)
+	}
+
+	return response, nil
 }
 
 func (s *Server) GetPublishedContentItem(ctx context.Context, req *contentpb.GetPublishedContentItemRequest) (*contentpb.GetPublishedContentItemResponse, error) {
