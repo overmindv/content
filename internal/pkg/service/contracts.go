@@ -12,12 +12,20 @@ import (
 // собственного publisher-контракта.
 
 const (
-	LegacyContentListMaxItems = 100
-	LegacyContentListMaxBytes = 2 << 20
+	LegacyContentListMaxItems  = 100
+	LegacyContentListMaxBytes  = 2 << 20
+	LegacyRevisionListMaxItems = 100
+	LegacyRevisionListMaxBytes = 2 << 20
 )
 
+// LegacyListLimitError хранит фиксированное сообщение, без данных запроса.
+type LegacyListLimitError struct{ message string }
+
+func (e *LegacyListLimitError) Error() string { return e.message }
+
 var (
-	ErrLegacyContentListLimit    = errors.New("legacy content list exceeds limits; use ListContentCatalog")
+	ErrLegacyContentListLimit    = &LegacyListLimitError{"legacy content list exceeds limits; use ListContentCatalog"}
+	ErrLegacyRevisionListLimit   = &LegacyListLimitError{"legacy revision list exceeds limits; use ListContentRevisionHistory"}
 	ErrNotFound                  = errors.New("content item not found")
 	ErrRevisionConflict          = errors.New("current revision changed")
 	ErrMergeConflict             = errors.New("MERGE_CONFLICT")

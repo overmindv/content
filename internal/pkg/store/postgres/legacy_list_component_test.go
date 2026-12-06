@@ -17,6 +17,12 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+const (
+	legacyOversizedSourceSQL  = "UPDATE content_revisions SET source=repeat('x',3*1024*1024)"
+	legacyOversizedHashSQL    = "UPDATE content_revisions SET source_hash=repeat('x',3*1024*1024)"
+	legacyOversizedMessageSQL = "UPDATE content_revisions SET message=repeat('x',3*1024*1024)"
+)
+
 func TestLegacyListCompatibility(t *testing.T) {
 	t.Parallel()
 	for _, count := range []int{0, 1, 20, 100} {
@@ -63,13 +69,13 @@ func TestLegacyListLimitsBeforePayload(t *testing.T) {
 		sql    string
 	}{
 		{name: "count", count: 101},
-		{name: "source", count: 1, sql: "UPDATE content_revisions SET source=repeat('x',3*1024*1024)"},
+		{name: "source", count: 1, sql: legacyOversizedSourceSQL},
 		{name: "description", count: 1, sql: "UPDATE content_items SET description=repeat('x',3*1024*1024)"},
 		{name: "title", count: 1, sql: "UPDATE content_items SET title=repeat('x',3*1024*1024)"},
 		{name: "slug", count: 100, sql: `WITH changed AS (UPDATE content_revisions SET source=repeat('x',12000))
 			UPDATE content_items SET slug=id::text||repeat('x',10000)`},
-		{name: "source_hash", count: 1, sql: "UPDATE content_revisions SET source_hash=repeat('x',3*1024*1024)"},
-		{name: "message", count: 1, sql: "UPDATE content_revisions SET message=repeat('x',3*1024*1024)"},
+		{name: "source_hash", count: 1, sql: legacyOversizedHashSQL},
+		{name: "message", count: 1, sql: legacyOversizedMessageSQL},
 		{name: "outcome", count: 1, sql: "UPDATE content_items SET learning_outcomes=ARRAY[repeat('x',3*1024*1024)]"},
 		{name: "topics", count: 1, topics: 65537},
 	} {
@@ -134,7 +140,7 @@ func TestLegacyListRelationsBudget(t *testing.T) {
 			}
 			remaining := int64(service.LegacyContentListMaxBytes)
 			var selected []domain.ContentItem
-			err = store.readLegacyRows(t.Context(), legacyItemsQuery(author), &remaining, func(row scanner) error {
+			_, err = store.readLegacyRows(t.Context(), legacyItemsQuery(author), &remaining, service.ErrLegacyContentListLimit, func(row scanner) error {
 				item, scanErr := scanContentItem(row)
 				selected = append(selected, item)
 
@@ -150,7 +156,7 @@ func TestLegacyListRelationsBudget(t *testing.T) {
 			if tc.queries == 2 {
 				assertLegacyDeniedPayload(t, store, legacyTagsQuery(ids, remaining))
 			} else {
-				if err := store.readLegacyRows(t.Context(), legacyTagsQuery(ids, remaining), &remaining, func(scanner) error { return nil }); err != nil {
+				if _, err := store.readLegacyRows(t.Context(), legacyTagsQuery(ids, remaining), &remaining, service.ErrLegacyContentListLimit, func(scanner) error { return nil }); err != nil {
 					t.Fatal(err)
 				}
 				assertLegacyDeniedPayload(t, store, legacyAssetsQuery(selected, remaining))

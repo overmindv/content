@@ -23,7 +23,7 @@ const (
 func (s *ContentItemStore) List(ctx context.Context, actorID string) ([]domain.ContentItem, error) {
 	remaining := int64(service.LegacyContentListMaxBytes)
 	items := make([]domain.ContentItem, 0)
-	err := s.readLegacyRows(ctx, legacyItemsQuery(actorID), &remaining, func(row scanner) error {
+	_, err := s.readLegacyRows(ctx, legacyItemsQuery(actorID), &remaining, service.ErrLegacyContentListLimit, func(row scanner) error {
 		item, err := scanContentItem(row)
 		if err != nil {
 			return err
@@ -46,7 +46,7 @@ func (s *ContentItemStore) List(ctx context.Context, actorID string) ([]domain.C
 		indices[items[i].ID] = i
 		ids[i] = items[i].ID
 	}
-	err = s.readLegacyRows(ctx, legacyTagsQuery(ids, remaining), &remaining, func(row scanner) error {
+	_, err = s.readLegacyRows(ctx, legacyTagsQuery(ids, remaining), &remaining, service.ErrLegacyContentListLimit, func(row scanner) error {
 		var tag domain.Tag
 		var itemID string
 		if scanErr := row.Scan(&tag.ID, &tag.Name, &tag.Slug, &tag.CreatedAt, &itemID); scanErr != nil {
@@ -64,7 +64,7 @@ func (s *ContentItemStore) List(ctx context.Context, actorID string) ([]domain.C
 		return nil, err
 	}
 	if query := legacyAssetsQuery(items, remaining); query != nil {
-		err = s.readLegacyRows(ctx, query, &remaining, func(row scanner) error {
+		_, err = s.readLegacyRows(ctx, query, &remaining, service.ErrLegacyContentListLimit, func(row scanner) error {
 			asset, scanErr := scanContentAsset(row)
 			if scanErr != nil {
 				return scanErr
@@ -105,7 +105,7 @@ func legacyItemsQuery(actorID string) pg.Statement {
 		ADD(legacyTextArrayBytes(pg.StringArrayColumn("learning_outcomes").From(data))).
 		ADD(legacyTextArrayBytes(pg.StringArrayColumn("topic_ids").From(data)))
 
-	return legacyBudgetQuery(data, bytes, service.LegacyContentListMaxItems, service.LegacyContentListMaxBytes,
+	return legacyBudgetQuery(data, bytes, service.LegacyContentListMaxItems, service.LegacyContentListMaxBytes, nil,
 		pg.TimestampzColumn("created_at").From(data).DESC())
 }
 
@@ -120,7 +120,7 @@ func legacyTagsQuery(ids []string, remaining int64) pg.Statement {
 			WHERE(link.ContentItemID.EQ(pg.ANY(uuidArray(ids)))).
 			ORDER_BY(link.ContentItemID.ASC(), tag.Name.ASC()).FETCH_FIRST(pg.Int(maxRows + 1)).ROWS_ONLY())
 
-	return legacyBudgetQuery(data, legacyStringBytes(data, legacyTagBytes, "name", "slug"), maxRows, remaining,
+	return legacyBudgetQuery(data, legacyStringBytes(data, legacyTagBytes, "name", "slug"), maxRows, remaining, nil,
 		pg.StringColumn("content_item_id").From(data).ASC(), pg.StringColumn("name").From(data).ASC())
 }
 
@@ -152,7 +152,7 @@ func legacyAssetsQuery(items []domain.ContentItem, remaining int64) pg.Statement
 		pg.StringColumn("asset_id"), pg.StringColumn("kind"), pg.StringColumn("title"), pg.IntegerColumn("position"), pg.TimestampzColumn("created_at")).
 		AS(pg.SELECT(payload[0], payload[1:]...).FROM(selected.INNER_JOIN(page, sqlTrue)))
 
-	return legacyBudgetQuery(data, legacyStringBytes(data, legacyAssetBytes, "title"), int64(len(items))*validator.MaxAssets, remaining,
+	return legacyBudgetQuery(data, legacyStringBytes(data, legacyAssetBytes, "title"), int64(len(items))*validator.MaxAssets, remaining, nil,
 		pg.StringColumn("content_item_id").From(data).ASC(), pg.IntegerColumn("position").From(data).ASC(), pg.StringColumn("id").From(data).ASC())
 }
 
@@ -175,7 +175,7 @@ func legacyTextArrayBytes(values pg.ColumnStringArray) pg.IntegerExpression {
 		THEN(pg.Int(service.LegacyContentListMaxBytes + 1)).ELSE(bytes))
 }
 
-func legacyBudgetQuery(data pg.CommonTableExpression, bytes pg.IntegerExpression, maxRows, maxBytes int64, order ...pg.OrderByClause) pg.Statement {
+func legacyBudgetQuery(data pg.CommonTableExpression, bytes pg.IntegerExpression, maxRows, maxBytes int64, filter pg.BoolExpression, order ...pg.OrderByClause) pg.Statement {
 	total := pg.IntExp(pg.COALESCE(pg.SUMi(bytes), sqlZero))
 	budget := pg.CTE("legacy_budget").AS(pg.SELECT(
 		pg.COUNT(pg.StringColumn("id").From(data)).LT_EQ(pg.Int(maxRows)).AND(total.LT_EQ(pg.Int(maxBytes))).AS("allowed"),
@@ -185,45 +185,57 @@ func legacyBudgetQuery(data pg.CommonTableExpression, bytes pg.IntegerExpression
 	projections := append(pg.ProjectionList{allowed, pg.IntegerColumn("bytes").From(budget)}, data.AllColumns()...)
 
 	// При отказе LEFT JOIN оставляет только контрольную строку, без payload.
-	return pg.WITH(data, budget)(pg.SELECT(projections[0], projections[1:]...).
-		FROM(budget.LEFT_JOIN(data, allowed)).ORDER_BY(order...))
+	query := pg.SELECT(projections[0], projections[1:]...).FROM(budget.LEFT_JOIN(data, allowed)).ORDER_BY(order...)
+	if filter != nil {
+		query = query.WHERE(filter)
+	}
+
+	return pg.WITH(data, budget)(query)
 }
 
-func (s *ContentItemStore) readLegacyRows(ctx context.Context, query pg.Statement, remaining *int64, scan func(scanner) error) error {
+func (s *ContentItemStore) readLegacyRows(ctx context.Context, query pg.Statement, remaining *int64, limit error, scan func(scanner) error) (bool, error) {
 	rows, err := jetQuery(ctx, s.db, query)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer rows.Close()
 	var allowed bool
 	var bytes int64
-	var id *string
+	found := false
 	control := make([]any, len(rows.FieldDescriptions()))
-	control[0], control[1], control[2] = &allowed, &bytes, &id
+	control[0], control[1] = &allowed, &bytes
+	payload := legacyPayload{rows: rows, prefix: make([]any, 2, len(control))}
 	for rows.Next() {
-		if err := rows.Scan(control...); err != nil {
-			return err
+		// Budget CTE один для всего ответа; его поля достаточно декодировать в первой строке.
+		if !found {
+			found = true
+			if err := rows.Scan(control...); err != nil {
+				return false, err
+			}
+			if !allowed || bytes < 0 || bytes > *remaining {
+				return false, limit
+			}
 		}
-		if !allowed || bytes < 0 || bytes > *remaining {
-			return service.ErrLegacyContentListLimit
-		}
-		if id == nil {
+		if rows.RawValues()[2] == nil {
 			continue
 		}
-		if err := scan(legacyPayload{rows}); err != nil {
-			return err
+		if err := scan(&payload); err != nil {
+			return false, err
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return err
+		return false, err
 	}
 	*remaining -= bytes
 
-	return nil
+	return found, nil
 }
 
-type legacyPayload struct{ rows pgx.Rows }
+type legacyPayload struct {
+	rows   pgx.Rows
+	prefix []any
+}
 
-func (r legacyPayload) Scan(dest ...any) error {
-	return r.rows.Scan(append([]any{nil, nil}, dest...)...)
+func (r *legacyPayload) Scan(dest ...any) error {
+	return r.rows.Scan(append(r.prefix, dest...)...)
 }

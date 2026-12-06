@@ -655,63 +655,6 @@ func (s *ContentItemStore) CreateRevision(ctx context.Context, input domain.Crea
 	return revision, nil
 }
 
-func (s *ContentItemStore) ListRevisions(ctx context.Context, contentItemID, actorID string) ([]domain.ContentRevision, error) {
-	query := pg.SELECT(
-		contentRevisions.ID,
-		contentRevisions.ContentItemID,
-		contentRevisions.Revision,
-		contentRevisions.Format,
-		contentRevisions.Source,
-		contentRevisions.SourceHash,
-		contentRevisions.Message,
-		contentRevisions.CreatedBy,
-		contentRevisions.CreatedAt,
-		contentRevisions.RestoredFromRevisionID,
-	).
-		FROM(contentRevisions).
-		WHERE(contentRevisions.ContentItemID.EQ(uuidParam(contentItemID)).
-			AND(pg.EXISTS(pg.SELECT(sqlOne).
-				FROM(contentItems).
-				WHERE(contentItems.ID.EQ(uuidParam(contentItemID)).
-					AND(contentItems.CreatedBy.EQ(uuidParam(nullableString(actorID)))))))).
-		ORDER_BY(contentRevisions.Revision.DESC())
-	rows, err := jetQuery(ctx, s.db, query)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	revisions := make([]domain.ContentRevision, 0)
-	for rows.Next() {
-		revision, scanErr := scanContentRevision(rows)
-		if scanErr != nil {
-			return nil, scanErr
-		}
-
-		revisions = append(revisions, revision)
-	}
-	if err = rows.Err(); err != nil {
-		return nil, err
-	}
-	if len(revisions) > 0 {
-		return revisions, nil
-	}
-
-	var exists bool
-	existsQuery := pg.SELECT(pg.EXISTS(pg.SELECT(sqlOne).
-		FROM(contentItems).
-		WHERE(contentItems.ID.EQ(uuidParam(contentItemID)).
-			AND(contentItems.CreatedBy.EQ(uuidParam(nullableString(actorID)))))))
-	if err = jetQueryRow(ctx, s.db, existsQuery).Scan(&exists); err != nil {
-		return nil, err
-	}
-	if !exists {
-		return nil, service.ErrNotFound
-	}
-
-	return revisions, nil
-}
-
 type lockedContentItem struct {
 	status              domain.ContentStatus
 	revisionID          string
