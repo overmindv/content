@@ -115,12 +115,20 @@ func hasCatalogTrigram(search string) bool {
 }
 
 func catalogTopicIDs(itemID pg.StringExpression) pg.Expression {
+	return projectedTopicIDs(itemID, 0)
+}
+
+func projectedTopicIDs(itemID pg.StringExpression, maxCount int64) pg.Expression {
 	topic := contentItemTopics
+	query := pg.SELECT(pg.CAST(topic.TopicID).AS_TEXT()).FROM(topic).
+		WHERE(topic.ContentItemID.EQ(itemID)).ORDER_BY(topic.TopicID.ASC())
+	if maxCount > 0 {
+		query = query.FETCH_FIRST(pg.Int(maxCount)).ROWS_ONLY()
+	}
 
 	return pg.CustomExpression(
 		pg.Token("ARRAY("),
-		pg.SELECT(pg.CAST(topic.TopicID).AS_TEXT()).FROM(topic).
-			WHERE(topic.ContentItemID.EQ(itemID)).ORDER_BY(topic.TopicID.ASC()),
+		query,
 		pg.Token(")"),
 	)
 }

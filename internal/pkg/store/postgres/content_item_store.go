@@ -234,7 +234,7 @@ func (s *ContentItemStore) Get(ctx context.Context, id, actorID string) (domain.
 	return s.get(ctx, s.db, id, actorID)
 }
 
-func visibleContentItems(actorID string, condition pg.BoolExpression) pg.SelectStatement {
+func visibleContentItems(actorID string, condition pg.BoolExpression, topicIDs pg.Expression) pg.SelectStatement {
 	itemTable := contentItems
 	revisionTable := contentRevisions.AS("r")
 	actorIsOwner := itemTable.CreatedBy.EQ(uuidParam(nullableString(actorID)))
@@ -256,7 +256,7 @@ func visibleContentItems(actorID string, condition pg.BoolExpression) pg.SelectS
 		itemTable.ArchivedAt,
 		itemTable.EstimatedMinutes,
 		itemTable.LearningOutcomes,
-		catalogTopicIDs(itemTable.ID),
+		topicIDs,
 		revisionTable.ID,
 		revisionTable.ContentItemID,
 		revisionTable.Revision,
@@ -275,36 +275,6 @@ func visibleContentItems(actorID string, condition pg.BoolExpression) pg.SelectS
 			OR(itemTable.Status.EQ(publishedState).
 				AND(pg.NOT(itemTable.ModerationHidden)).
 				AND(revisionTable.ID.IS_NOT_NULL())).AND(condition))
-}
-
-func (s *ContentItemStore) List(ctx context.Context, actorID string) ([]domain.ContentItem, error) {
-	stmt := visibleContentItems(actorID, sqlTrue).ORDER_BY(contentItems.CreatedAt.DESC())
-	rows, err := jetQuery(ctx, s.db, stmt)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	items := make([]domain.ContentItem, 0)
-	for rows.Next() {
-		item, scanErr := scanContentItem(rows)
-		if scanErr != nil {
-			return nil, scanErr
-		}
-		items = append(items, item)
-	}
-	if err = rows.Err(); err != nil {
-		return nil, err
-	}
-	rows.Close()
-
-	for i := range items {
-		if err = s.loadItemRelations(ctx, s.db, &items[i]); err != nil {
-			return nil, err
-		}
-	}
-
-	return items, nil
 }
 
 func (s *ContentItemStore) Update(ctx context.Context, input domain.UpdateContentItemInput) (domain.ContentItem, error) {
@@ -778,7 +748,7 @@ func lockOwnedContentItem(ctx context.Context, tx pgx.Tx, id, actorID string) (l
 }
 
 func (s *ContentItemStore) get(ctx context.Context, queryer queryer, id, actorID string) (domain.ContentItem, error) {
-	query := visibleContentItems(actorID, contentItems.ID.EQ(uuidParam(id)))
+	query := visibleContentItems(actorID, contentItems.ID.EQ(uuidParam(id)), catalogTopicIDs(contentItems.ID))
 	item, err := scanContentItem(jetQueryRow(ctx, queryer, query))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.ContentItem{}, service.ErrNotFound
