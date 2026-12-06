@@ -52,11 +52,11 @@ func TestRevisionHistoryUsesOwnerAndCursor(t *testing.T) {
 func BenchmarkRevisionHistory(b *testing.B) {
 	store, material := seedRevisionHistory(b, 250, strings.Repeat("Revision contents.\n", 1024))
 	input := domain.RevisionHistoryInput{ContentItemID: material.ID, ActorID: material.CreatedBy, PageSize: 20}
-	b.Run("full_revisions", func(b *testing.B) {
+	b.Run("legacy_limit", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			if revisions, err := store.ListRevisions(b.Context(), material.ID, material.CreatedBy); err != nil || len(revisions) != 250 {
-				b.Fatal("expected 250 revisions", err)
+			if revisions, err := store.ListRevisions(b.Context(), material.ID, material.CreatedBy); !errors.Is(err, service.ErrLegacyRevisionListLimit) || revisions != nil {
+				b.Fatal("expected explicit legacy limit", err)
 			}
 		}
 	})
