@@ -57,4 +57,5 @@ type EditorialContribution struct {
 	TopicID            string `json:"topic_id"`
 	ReviewerID         string `json:"reviewer_id,omitempty"`
 	Decision           string `json:"decision,omitempty"`
+	ChangedTextBytes   *int   `json:"changed_text_bytes,omitempty"`
 }

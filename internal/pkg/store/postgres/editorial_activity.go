@@ -12,14 +12,14 @@ import (
 )
 
 func (s *ContentItemStore) enqueueEditorialActivity(
-	ctx context.Context, tx pgx.Tx, item domain.ContentItem, version int64, proposalID string, proposal proposalMerge, review domain.ReviewRevisionStatus,
+	ctx context.Context, tx pgx.Tx, item domain.ContentItem, version int64, proposalID string, proposal proposalMerge, review domain.ReviewRevisionStatus, changedBytes *int,
 ) error {
 	topic := s.activity.contribution
 	if topic == "" && !s.editorialScores {
 		return nil
 	}
 	payload := activity.EditorialContribution{
-		ProposalID: proposalID, ProposalRevisionID: proposal.headID, AuthorID: proposal.authorID, TopicID: review.TopicID,
+		ProposalID: proposalID, ProposalRevisionID: proposal.headID, AuthorID: proposal.authorID, TopicID: review.TopicID, ChangedTextBytes: changedBytes,
 	}
 	events := make([]activity.Event[activity.EditorialContribution], 0, 1+len(review.Assignments))
 	events = append(events, newActivity(activity.ContributionMerged, item.ID, item.PublishedRevisionID, version, payload))
@@ -53,4 +53,16 @@ func (s *ContentItemStore) enqueueEditorialActivity(
 	}
 
 	return nil
+}
+
+// changedEditorialBytes считает изменённый диапазон без совпадающих начала и конца.
+func changedEditorialBytes(base, proposed string) int {
+	for len(base) > 0 && len(proposed) > 0 && base[0] == proposed[0] {
+		base, proposed = base[1:], proposed[1:]
+	}
+	for len(base) > 0 && len(proposed) > 0 && base[len(base)-1] == proposed[len(proposed)-1] {
+		base, proposed = base[:len(base)-1], proposed[:len(proposed)-1]
+	}
+
+	return len(base) + len(proposed)
 }
