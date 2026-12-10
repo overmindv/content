@@ -3,8 +3,6 @@ package main
 import (
 	"context"
 	"os"
-	"os/signal"
-	"syscall"
 
 	app "github.com/overmindv/content/internal/app/content"
 	"github.com/overmindv/parker"
@@ -17,7 +15,7 @@ func main() {
 
 func mainArgs(args []string) int {
 	if len(args) > 0 && args[0] == "backfill-material-times" {
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		ctx, stop := parker.SignalContext(context.Background())
 		defer stop()
 
 		return runMaterialTimeBackfill(ctx, args[1:], os.Getenv("DATABASE_URL"), os.Getenv("KAFKA_CONTENT_MATERIAL_TOPIC"), os.Stdout, os.Stderr)
