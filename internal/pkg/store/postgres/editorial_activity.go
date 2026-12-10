@@ -12,14 +12,25 @@ import (
 )
 
 func (s *ContentItemStore) enqueueEditorialActivity(
-	ctx context.Context, tx pgx.Tx, item domain.ContentItem, version int64, proposalID string, proposal proposalMerge, review domain.ReviewRevisionStatus, changedBytes *int,
+	ctx context.Context,
+	tx pgx.Tx,
+	item domain.ContentItem,
+	version int64,
+	proposalID string,
+	proposal proposalMerge,
+	review domain.ReviewRevisionStatus,
+	changedBytes *int,
 ) error {
 	topic := s.activity.contribution
 	if topic == "" && !s.editorialScores {
 		return nil
 	}
 	payload := activity.EditorialContribution{
-		ProposalID: proposalID, ProposalRevisionID: proposal.headID, AuthorID: proposal.authorID, TopicID: review.TopicID, ChangedTextBytes: changedBytes,
+		ProposalID:         proposalID,
+		ProposalRevisionID: proposal.headID,
+		AuthorID:           proposal.authorID,
+		TopicID:            review.TopicID,
+		ChangedTextBytes:   changedBytes,
 	}
 	events := make([]activity.Event[activity.EditorialContribution], 0, 1+len(review.Assignments))
 	events = append(events, newActivity(activity.ContributionMerged, item.ID, item.PublishedRevisionID, version, payload))
@@ -44,7 +55,10 @@ func (s *ContentItemStore) enqueueEditorialActivity(
 		}
 		ids[index], values[index] = event.EventID, value
 	}
-	eventTable := pg.SELECT(pg.Func("unnest", uuidArray(ids)).AS("id"), pg.Func("unnest", pg.ArrayExp[pg.ByteaExpression](pg.CAST(valueParam(values)).AS("bytea[]"))).AS("value")).AsTable("event")
+	eventTable := pg.SELECT(
+		pg.Func("unnest", uuidArray(ids)).AS("id"),
+		pg.Func("unnest", pg.ArrayExp[pg.ByteaExpression](pg.CAST(valueParam(values)).AS("bytea[]"))).AS("value"),
+	).AsTable("event")
 	insert := outbox.INSERT(outbox.ID, outbox.Topic, outbox.MessageKey, outbox.MessageValue).
 		QUERY(pg.SELECT(pg.StringColumn("id").From(eventTable), pg.Text(topic), pg.Text(item.ID), pg.ByteaColumn("value").From(eventTable)).
 			FROM(eventTable))
@@ -55,7 +69,7 @@ func (s *ContentItemStore) enqueueEditorialActivity(
 	return nil
 }
 
-// changedEditorialBytes считает изменённый диапазон без совпадающих начала и конца.
+// changedEditorialBytes считает байты между общим началом и концом двух версий.
 func changedEditorialBytes(base, proposed string) int {
 	for len(base) > 0 && len(proposed) > 0 && base[0] == proposed[0] {
 		base, proposed = base[1:], proposed[1:]

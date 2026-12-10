@@ -22,10 +22,11 @@ type proposalMerge struct {
 }
 
 type mergeSource struct {
-	text, message string
-	attachments   attachmentRevision
-	review        domain.ReviewRevisionStatus
-	changedBytes  *int
+	text         string
+	message      string
+	attachments  attachmentRevision
+	review       domain.ReviewRevisionStatus
+	changedBytes *int
 }
 
 func (s *ContentItemStore) MergeChangeProposal(ctx context.Context, input domain.MergeChangeProposalInput) (domain.MergeChangeProposalResult, error) {
@@ -162,12 +163,21 @@ func loadMergeSource(ctx context.Context, tx pgx.Tx, proposalID string, proposal
 	var snapshot, verified, unresolved bool
 	proposalRevisionTable := contentChangeProposalRevisions.AS("r")
 	topicTable := contentItemTopics.AS("t")
-	topicTable2 := contentChangeReviewThreads.AS("t")
+	reviewThreads := contentChangeReviewThreads.AS("t")
+	maxSourceBytes := pg.CAST(valueParam(validator.MaxSourceBytes)).AS_INTEGER()
+	proposedSource := pg.CASE().
+		WHEN(pg.OCTET_LENGTH(proposalRevisionTable.Source).LT_EQ(maxSourceBytes)).
+		THEN(proposalRevisionTable.Source)
+	baseSource := pg.CASE().
+		WHEN(pg.OCTET_LENGTH(contentRevisions.Source).LT_EQ(maxSourceBytes)).
+		THEN(contentRevisions.Source)
+	baseRevision := pg.SELECT(baseSource).
+		FROM(contentRevisions).
+		WHERE(contentRevisions.ID.EQ(uuidParam(proposal.baseID)))
 	query := pg.SELECT(
-		pg.CASE().WHEN(pg.OCTET_LENGTH(proposalRevisionTable.Source).LT_EQ(pg.CAST(valueParam(validator.MaxSourceBytes)).AS_INTEGER())).THEN(proposalRevisionTable.Source),
+		proposedSource,
 		proposalRevisionTable.Message,
-		scalar(pg.SELECT(pg.CASE().WHEN(pg.OCTET_LENGTH(contentRevisions.Source).LT_EQ(pg.CAST(valueParam(validator.MaxSourceBytes)).AS_INTEGER())).THEN(contentRevisions.Source)).
-			FROM(contentRevisions).WHERE(contentRevisions.ID.EQ(uuidParam(proposal.baseID)))),
+		scalar(baseRevision),
 		proposalRevisionTable.AttachmentsSnapshot,
 		scalar(pg.SELECT(topicTable.TopicID).
 			FROM(topicTable).
@@ -175,10 +185,10 @@ func loadMergeSource(ctx context.Context, tx pgx.Tx, proposalID string, proposal
 				AND(topicTable.TopicID.EQ(proposalRevisionTable.ReviewTopicID)))),
 		pg.COALESCE(proposalRevisionTable.ReviewVerifiedUntil.GT(statementTime), sqlFalse),
 		pg.EXISTS(pg.SELECT(sqlOne).
-			FROM(topicTable2).
-			WHERE(topicTable2.ProposalID.EQ(uuidParam(proposalID)).
-				AND(topicTable2.RevisionID.EQ(uuidParam(proposal.headID))).
-				AND(topicTable2.ResolvedAt.IS_NULL()))),
+			FROM(reviewThreads).
+			WHERE(reviewThreads.ProposalID.EQ(uuidParam(proposalID)).
+				AND(reviewThreads.RevisionID.EQ(uuidParam(proposal.headID))).
+				AND(reviewThreads.ResolvedAt.IS_NULL()))),
 	).
 		FROM(proposalRevisionTable).
 		WHERE(proposalRevisionTable.ProposalID.EQ(uuidParam(proposalID)).
@@ -194,7 +204,10 @@ func loadMergeSource(ctx context.Context, tx pgx.Tx, proposalID string, proposal
 	if err != nil {
 		return result, err
 	}
-	result.review = domain.ReviewRevisionStatus{TopicID: *topicID, Assignments: assignments}
+	result.review = domain.ReviewRevisionStatus{
+		TopicID:     *topicID,
+		Assignments: assignments,
+	}
 	if outcome, _ := result.review.Outcome(); outcome != domain.ReviewApproved {
 		return result, service.ErrReviewRequired
 	}
@@ -213,9 +226,14 @@ func loadMergeSource(ctx context.Context, tx pgx.Tx, proposalID string, proposal
 		changed := changedEditorialBytes(*baseText, *text)
 		result.changedBytes = &changed
 	}
-	result.attachments = attachmentRevision{revisionID: proposal.baseID}
+	result.attachments = attachmentRevision{
+		revisionID: proposal.baseID,
+	}
 	if snapshot {
-		result.attachments = attachmentRevision{proposalID: proposalID, revisionID: proposal.headID}
+		result.attachments = attachmentRevision{
+			proposalID: proposalID,
+			revisionID: proposal.headID,
+		}
 	}
 	if err = requireRevisionPhotos(ctx, tx, proposal.itemID, result.attachments, photos); err != nil {
 		return result, err
