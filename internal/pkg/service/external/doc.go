@@ -1,2 +1,2 @@
-// Package external contains wrappers over generated clients of other services.
+// Пакет external оборачивает сгенерированные клиенты других сервисов.
 package external

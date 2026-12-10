@@ -18,7 +18,9 @@ func (s *Server) GetMaterialModeration(ctx context.Context, req *contentpb.GetMa
 		return nil, toStatusError(err)
 	}
 
-	return &contentpb.GetMaterialModerationResponse{State: toModerationState(value)}, nil
+	return &contentpb.GetMaterialModerationResponse{
+		State: toModerationState(value),
+	}, nil
 }
 
 func (s *Server) SetMaterialModeration(ctx context.Context, req *contentpb.SetMaterialModerationRequest) (*contentpb.SetMaterialModerationResponse, error) {
@@ -38,22 +40,29 @@ func (s *Server) SetMaterialModeration(ctx context.Context, req *contentpb.SetMa
 		return nil, status.Error(codes.InvalidArgument, "expected_moderation_version is required")
 	}
 	value, err := s.itemService.SetMaterialModeration(ctx, domain.SetMaterialModerationInput{
-		ActorID: actor, Reason: req.GetReason(),
+		ActorID: actor,
+		Reason:  req.GetReason(),
 		MaterialModeration: domain.MaterialModeration{
-			MaterialID: req.GetMaterialId(), PublishedRevisionID: req.GetExpectedPublishedRevisionId(),
-			Version: req.GetExpectedModerationVersion(), Hidden: hide,
+			MaterialID:          req.GetMaterialId(),
+			PublishedRevisionID: req.GetExpectedPublishedRevisionId(),
+			Version:             req.GetExpectedModerationVersion(),
+			Hidden:              hide,
 		},
 	})
 	if err != nil {
 		return nil, toStatusError(err)
 	}
 
-	return &contentpb.SetMaterialModerationResponse{State: toModerationState(value)}, nil
+	return &contentpb.SetMaterialModerationResponse{
+		State: toModerationState(value),
+	}, nil
 }
 
 func toModerationState(value domain.MaterialModeration) *contentpb.MaterialModerationState {
 	return &contentpb.MaterialModerationState{
-		MaterialId: value.MaterialID, PublishedRevisionId: value.PublishedRevisionID,
-		Version: value.Version, Hidden: value.Hidden,
+		MaterialId:          value.MaterialID,
+		PublishedRevisionId: value.PublishedRevisionID,
+		Version:             value.Version,
+		Hidden:              value.Hidden,
 	}
 }

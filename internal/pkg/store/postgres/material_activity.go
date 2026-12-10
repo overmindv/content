@@ -41,7 +41,9 @@ func (s *ContentItemStore) recordMaterialState(ctx context.Context, tx pgx.Tx, i
 		kind = activity.MaterialArchived
 	}
 
-	return s.recordMaterialEvent(ctx, tx, item, kind, activity.MaterialState{Tombstone: tombstone})
+	return s.recordMaterialEvent(ctx, tx, item, kind, activity.MaterialState{
+		Tombstone: tombstone,
+	})
 }
 
 func (s *ContentItemStore) recordMaterialEvent(
@@ -49,7 +51,11 @@ func (s *ContentItemStore) recordMaterialEvent(
 ) (int64, error) {
 	var metadata []byte
 	if !state.Tombstone {
-		state.Metadata = &activity.ResourceMetadata{Title: resourceTitle(item.Title), Type: string(item.Type), TopicIDs: []string{}}
+		state.Metadata = &activity.ResourceMetadata{
+			Title:    resourceTitle(item.Title),
+			Type:     string(item.Type),
+			TopicIDs: []string{},
+		}
 		if item.CurrentRevision != nil {
 			state.Metadata.Format = string(item.CurrentRevision.Format)
 		}
@@ -102,8 +108,14 @@ func (s *ContentItemStore) recordMaterialEvent(
 	}
 
 	event := activity.Event[activity.MaterialState]{
-		EventID: uuid.NewString(), EventType: kind, SchemaVersion: activity.SchemaVersion, OccurredAt: occurredAt.UTC(),
-		AggregateID: item.ID, AggregateVersion: version, RevisionID: item.PublishedRevisionID, Payload: state,
+		EventID:          uuid.NewString(),
+		EventType:        kind,
+		SchemaVersion:    activity.SchemaVersion,
+		OccurredAt:       occurredAt.UTC(),
+		AggregateID:      item.ID,
+		AggregateVersion: version,
+		RevisionID:       item.PublishedRevisionID,
+		Payload:          state,
 	}
 
 	return version, s.enqueueActivity(ctx, tx, s.activity.material, event.EventID, event.AggregateID, event)
@@ -124,8 +136,14 @@ func resourceTitle(title string) string {
 
 func newActivity[T any](kind, materialID, revisionID string, version int64, payload T) activity.Event[T] {
 	return activity.Event[T]{
-		EventID: uuid.NewString(), EventType: kind, SchemaVersion: activity.SchemaVersion, OccurredAt: time.Now().UTC(),
-		AggregateID: materialID, AggregateVersion: version, RevisionID: revisionID, Payload: payload,
+		EventID:          uuid.NewString(),
+		EventType:        kind,
+		SchemaVersion:    activity.SchemaVersion,
+		OccurredAt:       time.Now().UTC(),
+		AggregateID:      materialID,
+		AggregateVersion: version,
+		RevisionID:       revisionID,
+		Payload:          payload,
 	}
 }
 
@@ -156,7 +174,9 @@ func (s *ContentItemStore) SnapshotMaterials(ctx context.Context, input domain.M
 	}
 	if input.Watermark != nil {
 		if *input.Watermark > watermark {
-			return domain.MaterialSnapshot{}, validator.Error{Message: "watermark has not been issued"}
+			return domain.MaterialSnapshot{}, validator.Error{
+				Message: "watermark has not been issued",
+			}
 		}
 		watermark = *input.Watermark
 	}
@@ -210,7 +230,10 @@ func (s *ContentItemStore) SnapshotMaterials(ctx context.Context, input domain.M
 	if err != nil {
 		return domain.MaterialSnapshot{}, err
 	}
-	page := domain.MaterialSnapshot{Watermark: watermark, Entries: entries}
+	page := domain.MaterialSnapshot{
+		Watermark: watermark,
+		Entries:   entries,
+	}
 	if len(entries) > int(input.PageSize) {
 		page.Entries = entries[:input.PageSize]
 		page.NextAfterID = page.Entries[len(page.Entries)-1].MaterialID
@@ -254,7 +277,10 @@ func (s *ContentItemStore) ConfirmMaterialRead(ctx context.Context, input domain
 			return err
 		}
 		event := newActivity(activity.MaterialReadConfirmed, input.MaterialID, input.RevisionID, version,
-			activity.ReadConfirmation{UserID: input.ActorID, Evidence: activity.SelfReported})
+			activity.ReadConfirmation{
+				UserID:   input.ActorID,
+				Evidence: activity.SelfReported,
+			})
 
 		return s.enqueueActivity(ctx, tx, s.activity.learning, event.EventID, event.AggregateID, event)
 	})

@@ -51,7 +51,10 @@ func runMaterialTimeBackfill(ctx context.Context, args []string, dsn, topic stri
 		Mode string `json:"mode"`
 		postgres.MaterialTimeReport
 		NextAfter string `json:"next_after,omitempty"`
-	}{Mode: "report", MaterialTimeReport: report}
+	}{
+		Mode:               "report",
+		MaterialTimeReport: report,
+	}
 	if opts.Apply {
 		result.Mode = "apply"
 	}
@@ -104,7 +107,10 @@ func materialTimeOptions(args []string, topic string, stderr io.Writer) (postgre
 		if !ok || idErr != nil || id != materialID.String() || versionErr != nil || n < 0 {
 			return opts, errors.New("after must be a canonical material UUID followed by :version")
 		}
-		opts.After = postgres.MaterialTimeCursor{MaterialID: materialID, Version: n}
+		opts.After = postgres.MaterialTimeCursor{
+			MaterialID: materialID,
+			Version:    n,
+		}
 	}
 
 	return opts, opts.Validate()

@@ -14,21 +14,35 @@ func (s *Server) SnapshotMaterials(ctx context.Context, req *contentpb.SnapshotM
 		watermark = req.Watermark
 	}
 	page, err := s.itemService.SnapshotMaterials(ctx, domain.MaterialSnapshotInput{
-		Watermark: watermark, AfterID: req.GetAfterId(), PageSize: req.GetPageSize(),
+		Watermark: watermark,
+		AfterID:   req.GetAfterId(),
+		PageSize:  req.GetPageSize(),
 	})
 	if err != nil {
 		return nil, toStatusError(err)
 	}
-	response := &contentpb.SnapshotMaterialsResponse{Watermark: page.Watermark, NextAfterId: page.NextAfterID}
+	response := &contentpb.SnapshotMaterialsResponse{
+		Watermark:   page.Watermark,
+		NextAfterId: page.NextAfterID,
+	}
 	response.Entries = make([]*contentpb.MaterialSnapshotEntry, 0, len(page.Entries))
 	for _, e := range page.Entries {
-		row := &contentpb.MaterialSnapshotEntry{MaterialId: e.MaterialID, RevisionId: e.RevisionID, Version: e.Version, Tombstone: e.State.Tombstone}
+		row := &contentpb.MaterialSnapshotEntry{
+			MaterialId: e.MaterialID,
+			RevisionId: e.RevisionID,
+			Version:    e.Version,
+			Tombstone:  e.State.Tombstone,
+		}
 		if e.ActivityOccurredAt != nil {
 			row.ActivityOccurredAt = timestamppb.New(*e.ActivityOccurredAt)
 		}
 		if m := e.State.Metadata; m != nil {
 			row.Metadata = &contentpb.MaterialSnapshotMetadata{
-				Title: m.Title, Type: m.Type, Format: m.Format, TopicIds: m.TopicIDs, EstimatedMinutes: m.EstimatedMinutes,
+				Title:            m.Title,
+				Type:             m.Type,
+				Format:           m.Format,
+				TopicIds:         m.TopicIDs,
+				EstimatedMinutes: m.EstimatedMinutes,
 			}
 		}
 		response.Entries = append(response.Entries, row)
@@ -43,7 +57,9 @@ func (s *Server) ConfirmMaterialRead(ctx context.Context, req *contentpb.Confirm
 		return nil, err
 	}
 	err = s.itemService.ConfirmMaterialRead(ctx, domain.ConfirmMaterialReadInput{
-		MaterialID: req.GetMaterialId(), RevisionID: req.GetRevisionId(), ActorID: actor,
+		MaterialID: req.GetMaterialId(),
+		RevisionID: req.GetRevisionId(),
+		ActorID:    actor,
 	})
 	if err != nil {
 		return nil, toStatusError(err)

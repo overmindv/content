@@ -107,5 +107,8 @@ func (c *ReviewCandidateClient) FindReviewCandidates(ctx context.Context, check 
 		seen[raw] = true
 	}
 
-	return domain.ReviewCandidates{RankedIDs: result.RankedIDs, EligibleIDs: result.EligibleIDs}, nil
+	return domain.ReviewCandidates{
+		RankedIDs:   result.RankedIDs,
+		EligibleIDs: result.EligibleIDs,
+	}, nil
 }

@@ -255,12 +255,18 @@ func (s *ContentItemStore) GetReviewRevisionStatus(ctx context.Context, ref doma
 		status.EligibilityStale = status.Current && !verified
 		if slot != nil && *slot != 0 {
 			status.Assignments = append(status.Assignments, domain.ReviewAssignment{
-				ReviewerID: *reviewer, Slot: *slot, Decision: domain.ReviewDecisionKind(stringFromPtr(kind)),
+				ReviewerID: *reviewer,
+				Slot:       *slot,
+				Decision:   domain.ReviewDecisionKind(stringFromPtr(kind)),
 			})
 		}
 		if kind != nil {
 			status.Decisions = append(status.Decisions, domain.ReviewDecision{
-				ReviewerID: *reviewer, Decision: domain.ReviewDecisionKind(*kind), Reason: *reason, CreatedAt: *createdAt, Legacy: *slot == 0,
+				ReviewerID: *reviewer,
+				Decision:   domain.ReviewDecisionKind(*kind),
+				Reason:     *reason,
+				CreatedAt:  *createdAt,
+				Legacy:     *slot == 0,
 			})
 		}
 	}

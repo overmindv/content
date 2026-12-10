@@ -62,7 +62,8 @@ func Load() Config {
 		MediaURL:    os.Getenv("CONTENT_MEDIA_URL"),
 		MediaToken:  os.Getenv("CONTENT_MEDIA_TOKEN"),
 		EditorialScores: EditorialScoresConfig{
-			Mode: env("CONTENT_EDITORIAL_SCORES_MODE", "disabled"), Token: os.Getenv("CONTENT_EDITORIAL_SCORES_TOKEN"),
+			Mode:  env("CONTENT_EDITORIAL_SCORES_MODE", "disabled"),
+			Token: os.Getenv("CONTENT_EDITORIAL_SCORES_TOKEN"),
 		},
 		ReviewCandidates: ReviewCandidatesConfig{
 			URL:   os.Getenv("CONTENT_REVIEW_CANDIDATES_URL"),

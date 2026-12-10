@@ -39,7 +39,9 @@ func pinReviewTopic(ctx context.Context, tx pgx.Tx, proposalID string, scope rev
 		return err
 	}
 	if !pinned {
-		return validator.Error{Message: "topic does not match the review revision"}
+		return validator.Error{
+			Message: "topic does not match the review revision",
+		}
 	}
 
 	return nil
@@ -50,7 +52,9 @@ func fillReviewSlots(ctx context.Context, tx pgx.Tx, proposalID string, scope re
 	if err != nil {
 		return err
 	}
-	status := domain.ReviewRevisionStatus{Assignments: active}
+	status := domain.ReviewRevisionStatus{
+		Assignments: active,
+	}
 	state, wait := status.Outcome()
 	if state != domain.ReviewWaitingCandidates || len(candidates) == 0 {
 		return nil
@@ -88,7 +92,9 @@ func (s *ContentItemStore) AssignReviewers(ctx context.Context, input domain.Rev
 	}
 	topic, err := uuid.Parse(input.TopicID)
 	if err != nil || topic == uuid.Nil {
-		return validator.Error{Message: "invalid review topic"}
+		return validator.Error{
+			Message: "invalid review topic",
+		}
 	}
 
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
@@ -114,13 +120,17 @@ func (s *ContentItemStore) AssignReviewers(ctx context.Context, input domain.Rev
 
 func normalizeReviewCandidates(raw []string) ([]string, error) {
 	if len(raw) > domain.MaxReviewCandidates {
-		return nil, validator.Error{Message: "too many review candidates"}
+		return nil, validator.Error{
+			Message: "too many review candidates",
+		}
 	}
 	result := make([]string, 0, len(raw))
 	for _, value := range raw {
 		id, err := uuid.Parse(value)
 		if err != nil || id == uuid.Nil {
-			return nil, validator.Error{Message: "invalid review candidate"}
+			return nil, validator.Error{
+				Message: "invalid review candidate",
+			}
 		}
 		result = append(result, id.String())
 	}
@@ -280,7 +290,10 @@ func pickReviewAssignments(scope reviewScope, wait domain.ReviewWaitReason, acti
 			}
 		}
 		if selected != "" {
-			assignments = append(assignments, domain.ReviewAssignment{ReviewerID: selected, Slot: slot})
+			assignments = append(assignments, domain.ReviewAssignment{
+				ReviewerID: selected,
+				Slot:       slot,
+			})
 			used[selected] = struct{}{}
 		}
 	}

@@ -13,13 +13,16 @@ func (s *Server) GetPublishedAttachmentDownload(ctx context.Context, req *conten
 		return nil, err
 	}
 	download, err := s.itemService.DownloadPublishedAttachment(ctx, domain.PublishedAttachmentRef{
-		MaterialID: req.GetMaterialId(), RevisionID: req.GetRevisionId(), FileID: req.GetFileId(),
+		MaterialID: req.GetMaterialId(),
+		RevisionID: req.GetRevisionId(),
+		FileID:     req.GetFileId(),
 	})
 	if err != nil {
 		return nil, toStatusError(err)
 	}
 
 	return &contentpb.GetPublishedAttachmentDownloadResponse{
-		Url: download.URL, ExpiresAt: timestamppb.New(download.ExpiresAt),
+		Url:       download.URL,
+		ExpiresAt: timestamppb.New(download.ExpiresAt),
 	}, nil
 }

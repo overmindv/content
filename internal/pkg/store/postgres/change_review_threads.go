@@ -35,7 +35,9 @@ func (s *ContentItemStore) CreateReviewThread(ctx context.Context, input domain.
 			return domain.ReviewThread{}, err
 		}
 		if !validLine {
-			return domain.ReviewThread{}, validator.Error{Message: "line_number is outside the revision"}
+			return domain.ReviewThread{}, validator.Error{
+				Message: "line_number is outside the revision",
+			}
 		}
 		insert := contentChangeReviewThreads.INSERT(
 			contentChangeReviewThreads.ProposalID,
@@ -205,7 +207,9 @@ func collectReviewPage[T any](rows pgx.Rows, size int32, scan func(scanner) (T, 
 	if err != nil {
 		return domain.ReviewPage[T]{}, err
 	}
-	page := domain.ReviewPage[T]{Items: items}
+	page := domain.ReviewPage[T]{
+		Items: items,
+	}
 	if len(items) > int(size) {
 		page.Items = items[:size]
 		page.NextAfterID = id(page.Items[len(page.Items)-1])

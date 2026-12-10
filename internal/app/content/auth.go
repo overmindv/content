@@ -25,7 +25,11 @@ type serviceCredential struct {
 func credentialFor(token string) serviceCredential {
 	bearer := "Bearer " + token
 
-	return serviceCredential{configured: len(token) >= 32, length: len(bearer), digest: sha256.Sum256([]byte(bearer))}
+	return serviceCredential{
+		configured: len(token) >= 32,
+		length:     len(bearer),
+		digest:     sha256.Sum256([]byte(bearer)),
+	}
 }
 
 func (c serviceCredential) matches(auth string) bool {

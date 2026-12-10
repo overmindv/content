@@ -34,10 +34,18 @@ func ToProtoChangeProposalHistory(page domain.ChangeProposalHistory) *contentpb.
 	entries := make([]*contentpb.ChangeProposalHistoryEntry, 0, len(page.Entries))
 	for _, entry := range page.Entries {
 		entries = append(entries, &contentpb.ChangeProposalHistoryEntry{
-			Id: entry.ID, ParentRevisionId: entry.ParentRevisionID, BaseRevisionId: entry.BaseRevisionID, Ordinal: entry.Ordinal,
-			AuthorId: entry.AuthorID, Message: entry.Message, CreatedAt: timestamppb.New(entry.CreatedAt),
+			Id:               entry.ID,
+			ParentRevisionId: entry.ParentRevisionID,
+			BaseRevisionId:   entry.BaseRevisionID,
+			Ordinal:          entry.Ordinal,
+			AuthorId:         entry.AuthorID,
+			Message:          entry.Message,
+			CreatedAt:        timestamppb.New(entry.CreatedAt),
 		})
 	}
 
-	return &contentpb.ListChangeProposalHistoryResponse{Entries: entries, NextBeforeOrdinal: page.NextBeforeOrdinal}
+	return &contentpb.ListChangeProposalHistoryResponse{
+		Entries:           entries,
+		NextBeforeOrdinal: page.NextBeforeOrdinal,
+	}
 }

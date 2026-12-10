@@ -51,7 +51,11 @@ func NewReviewOwnerSource(topics service.TopicChecker, usersURL, usersToken, rat
 		return nil, errors.New("separate review sources require valid Users and Ratings URLs and distinct tokens")
 	}
 
-	return &ReviewOwnerSource{topics: topics, users: users, ratings: ratings}, nil
+	return &ReviewOwnerSource{
+		topics:  topics,
+		users:   users,
+		ratings: ratings,
+	}, nil
 }
 
 func newReviewOwnerClient(address, token string, client *http.Client) (reviewOwnerClient, bool) {
@@ -66,7 +70,11 @@ func newReviewOwnerClient(address, token string, client *http.Client) (reviewOwn
 		return reviewOwnerClient{}, false
 	}
 
-	return reviewOwnerClient{base: base, token: token, http: client}, true
+	return reviewOwnerClient{
+		base:  base,
+		token: token,
+		http:  client,
+	}, true
 }
 
 func (c *ReviewOwnerSource) FindReviewCandidates(ctx context.Context, check domain.ReviewCheck) (domain.ReviewCandidates, error) {

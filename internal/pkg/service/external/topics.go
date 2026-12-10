@@ -30,13 +30,16 @@ func NewTopicClient(endpoint string) (*TopicClient, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxConnsPerHost = 16
 
-	return &TopicClient{base: base, http: &http.Client{
-		Transport: transport,
-		Timeout:   2 * time.Second,
-		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-			return http.ErrUseLastResponse
+	return &TopicClient{
+		base: base,
+		http: &http.Client{
+			Transport: transport,
+			Timeout:   2 * time.Second,
+			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
 		},
-	}}, nil
+	}, nil
 }
 
 func (c *TopicClient) CheckActiveTopic(ctx context.Context, topicID string) error {

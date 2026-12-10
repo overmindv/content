@@ -21,11 +21,15 @@ type photoReferences struct {
 func (p *photoReferences) addBlock(block *ast.FencedCodeBlock, source []byte) error {
 	lines := block.Lines()
 	if lines.Len() == 0 || lines.Len() > maxPhotosPerBlock {
-		return Error{Message: "ovm-photos must contain 1 to 10 attachment IDs"}
+		return Error{
+			Message: "ovm-photos must contain 1 to 10 attachment IDs",
+		}
 	}
 	p.count += lines.Len()
 	if p.count > MaxAssets {
-		return Error{Message: "too many inline photo references (maximum 32)"}
+		return Error{
+			Message: "too many inline photo references (maximum 32)",
+		}
 	}
 
 	var group [maxPhotosPerBlock]string
@@ -33,15 +37,21 @@ func (p *photoReferences) addBlock(block *ast.FencedCodeBlock, source []byte) er
 		segment := lines.At(i)
 		raw := bytes.Trim(segment.Value(source), " \t\r\n")
 		if len(raw) != 36 {
-			return Error{Message: invalidInlinePhotosMessage}
+			return Error{
+				Message: invalidInlinePhotosMessage,
+			}
 		}
 		id, err := uuid.ParseBytes(raw)
 		value := string(raw)
 		if err != nil || id == uuid.Nil || value != id.String() {
-			return Error{Message: invalidInlinePhotosMessage}
+			return Error{
+				Message: invalidInlinePhotosMessage,
+			}
 		}
 		if slices.Contains(group[:i], value) {
-			return Error{Message: "duplicate photo in ovm-photos block"}
+			return Error{
+				Message: "duplicate photo in ovm-photos block",
+			}
 		}
 		group[i] = value
 		if !slices.Contains(p.ids, value) {

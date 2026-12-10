@@ -29,7 +29,9 @@ func loadMaterialActivity() MaterialActivityConfig {
 var topicName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,248}$`)
 
 type ActivityTopics struct {
-	Material, Learning, Contribution string
+	Material     string
+	Learning     string
+	Contribution string
 }
 
 func (cfg KafkaConfig) ActivityTopics() (ActivityTopics, error) {
@@ -43,7 +45,10 @@ func (cfg KafkaConfig) ActivityTopics() (ActivityTopics, error) {
 	if !cfg.Enabled {
 		return ActivityTopics{}, errors.New("CONTENT_ACTIVITY_ENABLED requires KAFKA_ENABLED")
 	}
-	topics := ActivityTopics{Material: cfg.Activity.MaterialTopic, Learning: cfg.Activity.LearningTopic}
+	topics := ActivityTopics{
+		Material: cfg.Activity.MaterialTopic,
+		Learning: cfg.Activity.LearningTopic,
+	}
 	names := []string{cfg.Topic, topics.Material, topics.Learning}
 	if cfg.Activity.ContributionEnabled {
 		topics.Contribution = cfg.Activity.ContributionTopic

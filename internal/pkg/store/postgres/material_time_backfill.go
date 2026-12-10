@@ -32,10 +32,12 @@ type MaterialTimeCursor struct {
 }
 
 type MaterialTimeOptions struct {
-	Topic                          string
-	After                          MaterialTimeCursor
-	BatchSize, Batches, EventLimit int
-	Apply                          bool
+	Topic      string
+	After      MaterialTimeCursor
+	BatchSize  int
+	Batches    int
+	EventLimit int
+	Apply      bool
 }
 
 type MaterialTimeReport struct {
@@ -66,7 +68,9 @@ type materialTimeTarget struct {
 }
 
 func BackfillMaterialTimes(ctx context.Context, conn *pgx.Conn, opts MaterialTimeOptions) (MaterialTimeReport, error) {
-	report := MaterialTimeReport{NextAfter: &opts.After}
+	report := MaterialTimeReport{
+		NextAfter: &opts.After,
+	}
 	if err := opts.Validate(); err != nil {
 		return report, err
 	}
@@ -127,7 +131,10 @@ func scanMaterialTimeBatch(ctx context.Context, conn *pgx.Conn, access pgx.TxAcc
 	ctx, cancel := context.WithTimeout(ctx, materialTimeTimeout)
 	defer cancel()
 	var report MaterialTimeReport
-	err := pgx.BeginTxFunc(ctx, conn, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: access}, func(tx pgx.Tx) error {
+	err := pgx.BeginTxFunc(ctx, conn, pgx.TxOptions{
+		IsoLevel:   pgx.RepeatableRead,
+		AccessMode: access,
+	}, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SET LOCAL statement_timeout = '8s'; SET LOCAL lock_timeout = '1s'"); err != nil {
 			return err
 		}
@@ -323,7 +330,9 @@ func materialTimeBatchResult(ctx context.Context, tx pgx.Tx, apply bool, targets
 		}
 		if reason != "" {
 			report.Unresolved = append(report.Unresolved, MaterialTimeProblem{
-				MaterialID: target.cursor.MaterialID, Version: target.cursor.Version, Reason: reason,
+				MaterialID: target.cursor.MaterialID,
+				Version:    target.cursor.Version,
+				Reason:     reason,
 			})
 		}
 	}

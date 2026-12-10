@@ -18,9 +18,10 @@ const (
 )
 
 type diffLine struct {
-	text                 string
-	oldBefore, newBefore int
-	mark                 byte
+	text      string
+	oldBefore int
+	newBefore int
+	mark      byte
 }
 
 func makeUnifiedDiff(ctx context.Context, base, target string, budget time.Duration) (string, bool, error) {
@@ -102,7 +103,12 @@ func expandDiffLines(edits []diffmatchpatch.Diff, capacity int) []diffLine {
 			if line == "" {
 				continue
 			}
-			lines = append(lines, diffLine{text: line, oldBefore: old, newBefore: next, mark: mark})
+			lines = append(lines, diffLine{
+				text:      line,
+				oldBefore: old,
+				newBefore: next,
+				mark:      mark,
+			})
 			if mark != '+' {
 				old++
 			}

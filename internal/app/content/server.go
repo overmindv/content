@@ -23,13 +23,17 @@ func (s *Server) PublishContentItem(ctx context.Context, req *contentpb.PublishC
 		return nil, err
 	}
 	item, err := s.itemService.Publish(ctx, domain.ChangeContentItemStateInput{
-		ID: req.GetId(), ExpectedRevisionID: req.GetExpectedRevisionId(), ActorID: actor,
+		ID:                 req.GetId(),
+		ExpectedRevisionID: req.GetExpectedRevisionId(),
+		ActorID:            actor,
 	})
 	if err != nil {
 		return nil, toStatusError(err)
 	}
 
-	return &contentpb.PublishContentItemResponse{Item: mapper.ToProto(item)}, nil
+	return &contentpb.PublishContentItemResponse{
+		Item: mapper.ToProto(item),
+	}, nil
 }
 
 func (s *Server) ArchiveContentItem(ctx context.Context, req *contentpb.ArchiveContentItemRequest) (*contentpb.ArchiveContentItemResponse, error) {
@@ -38,17 +42,25 @@ func (s *Server) ArchiveContentItem(ctx context.Context, req *contentpb.ArchiveC
 		return nil, err
 	}
 	item, err := s.itemService.Archive(ctx, domain.ChangeContentItemStateInput{
-		ID: req.GetId(), ExpectedRevisionID: req.GetExpectedRevisionId(), ActorID: actor,
+		ID:                 req.GetId(),
+		ExpectedRevisionID: req.GetExpectedRevisionId(),
+		ActorID:            actor,
 	})
 	if err != nil {
 		return nil, toStatusError(err)
 	}
 
-	return &contentpb.ArchiveContentItemResponse{Item: mapper.ToProto(item)}, nil
+	return &contentpb.ArchiveContentItemResponse{
+		Item: mapper.ToProto(item),
+	}, nil
 }
 
 func NewServer(itemService *service.ContentItemService, proposals *service.ChangeProposalService, review *service.ChangeReviewService) *Server {
-	return &Server{itemService: itemService, proposals: proposals, review: review}
+	return &Server{
+		itemService: itemService,
+		proposals:   proposals,
+		review:      review,
+	}
 }
 
 func (s *Server) CreateContentItem(ctx context.Context, req *contentpb.CreateContentItemRequest) (*contentpb.CreateContentItemResponse, error) {
@@ -61,7 +73,9 @@ func (s *Server) CreateContentItem(ctx context.Context, req *contentpb.CreateCon
 		return nil, toStatusError(err)
 	}
 
-	return &contentpb.CreateContentItemResponse{Item: mapper.ToProto(item)}, nil
+	return &contentpb.CreateContentItemResponse{
+		Item: mapper.ToProto(item),
+	}, nil
 }
 
 func (s *Server) GetContentItem(ctx context.Context, req *contentpb.GetContentItemRequest) (*contentpb.GetContentItemResponse, error) {
@@ -74,7 +88,9 @@ func (s *Server) GetContentItem(ctx context.Context, req *contentpb.GetContentIt
 		return nil, toStatusError(err)
 	}
 
-	return &contentpb.GetContentItemResponse{Item: mapper.ToProto(item)}, nil
+	return &contentpb.GetContentItemResponse{
+		Item: mapper.ToProto(item),
+	}, nil
 }
 
 func (s *Server) ListContentItems(ctx context.Context, _ *contentpb.ListContentItemsRequest) (*contentpb.ListContentItemsResponse, error) {
@@ -90,7 +106,9 @@ func (s *Server) ListContentItems(ctx context.Context, _ *contentpb.ListContentI
 	if len(items) > service.LegacyContentListMaxItems {
 		return nil, toStatusError(service.ErrLegacyContentListLimit)
 	}
-	response := &contentpb.ListContentItemsResponse{Items: mapper.ToProtoList(items)}
+	response := &contentpb.ListContentItemsResponse{
+		Items: mapper.ToProtoList(items),
+	}
 	if proto.Size(response) > service.LegacyContentListMaxBytes {
 		return nil, toStatusError(service.ErrLegacyContentListLimit)
 	}
@@ -107,7 +125,9 @@ func (s *Server) GetPublishedContentItem(ctx context.Context, req *contentpb.Get
 		return nil, toStatusError(err)
 	}
 
-	return &contentpb.GetPublishedContentItemResponse{Item: mapper.ToProto(item)}, nil
+	return &contentpb.GetPublishedContentItemResponse{
+		Item: mapper.ToProto(item),
+	}, nil
 }
 
 func (s *Server) UpdateContentItem(ctx context.Context, req *contentpb.UpdateContentItemRequest) (*contentpb.UpdateContentItemResponse, error) {
@@ -120,7 +140,9 @@ func (s *Server) UpdateContentItem(ctx context.Context, req *contentpb.UpdateCon
 		return nil, toStatusError(err)
 	}
 
-	return &contentpb.UpdateContentItemResponse{Item: mapper.ToProto(item)}, nil
+	return &contentpb.UpdateContentItemResponse{
+		Item: mapper.ToProto(item),
+	}, nil
 }
 
 func (s *Server) DeleteContentItem(ctx context.Context, req *contentpb.DeleteContentItemRequest) (*contentpb.DeleteContentItemResponse, error) {
@@ -133,7 +155,9 @@ func (s *Server) DeleteContentItem(ctx context.Context, req *contentpb.DeleteCon
 		return nil, toStatusError(err)
 	}
 
-	return &contentpb.DeleteContentItemResponse{Item: mapper.ToProto(item)}, nil
+	return &contentpb.DeleteContentItemResponse{
+		Item: mapper.ToProto(item),
+	}, nil
 }
 
 func (s *Server) CreateContentRevision(ctx context.Context, req *contentpb.CreateContentRevisionRequest) (*contentpb.CreateContentRevisionResponse, error) {
@@ -142,18 +166,23 @@ func (s *Server) CreateContentRevision(ctx context.Context, req *contentpb.Creat
 		return nil, err
 	}
 
-	return &contentpb.CreateContentRevisionResponse{Revision: revision}, nil
+	return &contentpb.CreateContentRevisionResponse{
+		Revision: revision,
+	}, nil
 }
 
 func (s *Server) SaveContentDraft(ctx context.Context, req *contentpb.SaveContentDraftRequest) (*contentpb.SaveContentDraftResponse, error) {
 	revision, err := s.createRevision(ctx, req.GetRevision(), &domain.DraftMetadata{
-		Title: req.GetDraftMetadata().GetTitle(), TopicIDs: req.GetDraftMetadata().GetTopicIds(),
+		Title:    req.GetDraftMetadata().GetTitle(),
+		TopicIDs: req.GetDraftMetadata().GetTopicIds(),
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	return &contentpb.SaveContentDraftResponse{Revision: revision}, nil
+	return &contentpb.SaveContentDraftResponse{
+		Revision: revision,
+	}, nil
 }
 
 func (s *Server) createRevision(ctx context.Context, req *contentpb.CreateContentRevisionRequest, draft *domain.DraftMetadata) (*contentpb.ContentRevision, error) {
@@ -185,7 +214,9 @@ func (s *Server) ListContentRevisions(ctx context.Context, req *contentpb.ListCo
 	if len(revisions) > service.LegacyRevisionListMaxItems {
 		return nil, toStatusError(service.ErrLegacyRevisionListLimit)
 	}
-	response := &contentpb.ListContentRevisionsResponse{Revisions: mapper.ToProtoRevisions(revisions)}
+	response := &contentpb.ListContentRevisionsResponse{
+		Revisions: mapper.ToProtoRevisions(revisions),
+	}
 	if proto.Size(response) > service.LegacyRevisionListMaxBytes {
 		return nil, toStatusError(service.ErrLegacyRevisionListLimit)
 	}

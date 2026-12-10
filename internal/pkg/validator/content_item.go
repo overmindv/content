@@ -25,7 +25,9 @@ func IsValidationError(err error) bool {
 
 func ValidateID(id string) error {
 	if strings.TrimSpace(id) == "" {
-		return Error{Message: "id is required"}
+		return Error{
+			Message: "id is required",
+		}
 	}
 
 	return nil
@@ -33,19 +35,27 @@ func ValidateID(id string) error {
 
 func ValidateCreateContentItem(input domain.CreateContentItemInput) error {
 	if !isAllowedContentType(input.Type) {
-		return Error{Message: invalidTypeMessage}
+		return Error{
+			Message: invalidTypeMessage,
+		}
 	}
 	if input.Status != domain.ContentStatusDraft {
-		return Error{Message: "new content must have draft status"}
+		return Error{
+			Message: "new content must have draft status",
+		}
 	}
 	if err := ValidateContentTitle(input.Title); err != nil {
 		return err
 	}
 	if !isSlug(input.Slug) {
-		return Error{Message: invalidSlugMessage}
+		return Error{
+			Message: invalidSlugMessage,
+		}
 	}
 	if !isAllowedContentFormat(input.Format) {
-		return Error{Message: invalidFormatMessage}
+		return Error{
+			Message: invalidFormatMessage,
+		}
 	}
 	if err := validateSource(input.Format, input.Source); err != nil {
 		return err
@@ -55,15 +65,21 @@ func ValidateCreateContentItem(input domain.CreateContentItemInput) error {
 	}
 	for _, tag := range input.Tags {
 		if strings.TrimSpace(tag) == "" {
-			return Error{Message: "tag must not be empty"}
+			return Error{
+				Message: "tag must not be empty",
+			}
 		}
 	}
 	for _, asset := range input.Assets {
 		if strings.TrimSpace(asset.AssetID) == "" {
-			return Error{Message: "asset_id is required"}
+			return Error{
+				Message: "asset_id is required",
+			}
 		}
 		if !isAllowedAssetKind(asset.Kind) {
-			return Error{Message: "asset kind must be one of: image, attachment, pdf, archive"}
+			return Error{
+				Message: "asset kind must be one of: image, attachment, pdf, archive",
+			}
 		}
 	}
 
@@ -72,10 +88,14 @@ func ValidateCreateContentItem(input domain.CreateContentItemInput) error {
 
 func ValidateContentTitle(title string) error {
 	if strings.TrimSpace(title) == "" {
-		return Error{Message: missingTitleMessage}
+		return Error{
+			Message: missingTitleMessage,
+		}
 	}
 	if len(title) > 256 || !utf8.ValidString(title) || strings.IndexByte(title, 0) >= 0 {
-		return Error{Message: "title must be UTF-8 text without NUL, up to 256 bytes"}
+		return Error{
+			Message: "title must be UTF-8 text without NUL, up to 256 bytes",
+		}
 	}
 
 	return nil
@@ -86,16 +106,24 @@ func ValidateUpdateContentItem(input domain.UpdateContentItemInput) error {
 		return err
 	}
 	if !isAllowedContentType(input.Type) {
-		return Error{Message: invalidTypeMessage}
+		return Error{
+			Message: invalidTypeMessage,
+		}
 	}
 	if input.Status != domain.ContentStatusDraft {
-		return Error{Message: "use the publish or archive operation to change status"}
+		return Error{
+			Message: "use the publish or archive operation to change status",
+		}
 	}
 	if strings.TrimSpace(input.Title) == "" {
-		return Error{Message: missingTitleMessage}
+		return Error{
+			Message: missingTitleMessage,
+		}
 	}
 	if !isSlug(input.Slug) {
-		return Error{Message: invalidSlugMessage}
+		return Error{
+			Message: invalidSlugMessage,
+		}
 	}
 
 	return nil
@@ -109,7 +137,9 @@ func ValidateCreateContentRevision(input domain.CreateContentRevisionInput) erro
 		return err
 	}
 	if !isAllowedContentFormat(input.Format) {
-		return Error{Message: invalidFormatMessage}
+		return Error{
+			Message: invalidFormatMessage,
+		}
 	}
 
 	return validateSource(input.Format, input.Source)
@@ -118,7 +148,9 @@ func ValidateCreateContentRevision(input domain.CreateContentRevisionInput) erro
 func ValidateExpectedRevisionID(value string) error {
 	id, err := uuid.Parse(value)
 	if len(value) != 36 || err != nil || id == uuid.Nil {
-		return Error{Message: "expected_revision_id must be a UUID"}
+		return Error{
+			Message: "expected_revision_id must be a UUID",
+		}
 	}
 
 	return nil

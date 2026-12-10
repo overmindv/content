@@ -32,7 +32,9 @@ func requireRevisionPhotos(ctx context.Context, tx pgx.Tx, itemID string, revisi
 		return err
 	}
 	if count != len(ids) {
-		return validator.Error{Message: "inline photos must reference image attachments from the same revision"}
+		return validator.Error{
+			Message: "inline photos must reference image attachments from the same revision",
+		}
 	}
 
 	return nil

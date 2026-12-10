@@ -30,7 +30,10 @@ type MediaBindingWorker struct {
 }
 
 func NewMediaBindingWorker(queue BindingQueue, media BindingDelivery) *MediaBindingWorker {
-	return &MediaBindingWorker{queue: queue, media: media}
+	return &MediaBindingWorker{
+		queue: queue,
+		media: media,
+	}
 }
 
 func (w *MediaBindingWorker) DeliverNext(ctx context.Context) (bool, error) {
@@ -85,12 +88,16 @@ func checkAttachmentSet(ctx context.Context, checker AttachmentChecker, actorID 
 		a := &assets[i]
 		a.AssetID = strings.ToLower(a.AssetID)
 		if !validProposalID(a.AssetID) || seen[a.AssetID] || len(a.Title) > 256 || a.Position < 0 {
-			return nil, validator.Error{Message: "invalid or duplicate attachment"}
+			return nil, validator.Error{
+				Message: "invalid or duplicate attachment",
+			}
 		}
 		switch a.Kind {
 		case domain.AssetKindImage, domain.AssetKindAttachment, domain.AssetKindPDF, domain.AssetKindArchive:
 		default:
-			return nil, validator.Error{Message: "invalid attachment kind"}
+			return nil, validator.Error{
+				Message: "invalid attachment kind",
+			}
 		}
 		seen[a.AssetID] = true
 		ids = append(ids, a.AssetID)
@@ -104,5 +111,7 @@ func checkAttachmentSet(ctx context.Context, checker AttachmentChecker, actorID 
 		}
 	}
 
-	return &domain.AttachmentSet{Assets: assets}, nil
+	return &domain.AttachmentSet{
+		Assets: assets,
+	}, nil
 }

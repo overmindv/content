@@ -14,12 +14,16 @@ func (s *Server) RestorePublishedRevision(ctx context.Context, req *contentpb.Re
 		return nil, err
 	}
 	revision, err := s.itemService.RestorePublishedRevision(ctx, domain.RestorePublishedRevisionInput{
-		ContentItemID: req.GetContentItemId(), ExpectedPublishedID: req.GetExpectedPublishedRevisionId(),
-		SourceRevisionID: req.GetSourceRevisionId(), ActorID: actor,
+		ContentItemID:       req.GetContentItemId(),
+		ExpectedPublishedID: req.GetExpectedPublishedRevisionId(),
+		SourceRevisionID:    req.GetSourceRevisionId(),
+		ActorID:             actor,
 	})
 	if err != nil {
 		return nil, toStatusError(err)
 	}
 
-	return &contentpb.RestorePublishedRevisionResponse{Revision: mapper.ToProtoRevision(revision)}, nil
+	return &contentpb.RestorePublishedRevisionResponse{
+		Revision: mapper.ToProtoRevision(revision),
+	}, nil
 }

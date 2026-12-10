@@ -89,7 +89,9 @@ func (s *ContentItemStore) ListChangeProposalHistory(ctx context.Context, input 
 	}
 	defer rows.Close()
 
-	page := domain.ChangeProposalHistory{Entries: make([]domain.ChangeProposalHistoryEntry, 0, input.PageSize)}
+	page := domain.ChangeProposalHistory{
+		Entries: make([]domain.ChangeProposalHistoryEntry, 0, input.PageSize),
+	}
 	found := false
 	for rows.Next() {
 		found = true
@@ -156,7 +158,10 @@ func (s *ContentItemStore) GetChangeProposalDiffSources(ctx context.Context, inp
 	}
 
 	return domain.ChangeProposalDiffSources{
-		BaseRevisionID: *baseID, RevisionID: *revisionID,
-		BaseSource: stringFromPtr(base), Source: stringFromPtr(source), Oversized: base == nil || source == nil,
+		BaseRevisionID: *baseID,
+		RevisionID:     *revisionID,
+		BaseSource:     stringFromPtr(base),
+		Source:         stringFromPtr(source),
+		Oversized:      base == nil || source == nil,
 	}, nil
 }

@@ -18,15 +18,20 @@ func (s *Server) OpenChangeProposal(ctx context.Context, req *contentpb.OpenChan
 		return nil, err
 	}
 	proposal, err := s.proposals.Open(ctx, domain.OpenChangeProposalInput{
-		ContentItemID: req.GetContentItemId(), BaseRevisionID: req.GetBaseRevisionId(),
-		AuthorID: actor, Source: req.GetSource(), Message: req.GetMessage(),
-		Attachments: mapper.FromAttachmentSet(req.GetAttachments()),
+		ContentItemID:  req.GetContentItemId(),
+		BaseRevisionID: req.GetBaseRevisionId(),
+		AuthorID:       actor,
+		Source:         req.GetSource(),
+		Message:        req.GetMessage(),
+		Attachments:    mapper.FromAttachmentSet(req.GetAttachments()),
 	})
 	if err != nil {
 		return nil, toStatusError(err)
 	}
 
-	return &contentpb.OpenChangeProposalResponse{Proposal: mapper.ToProtoChangeProposal(proposal)}, nil
+	return &contentpb.OpenChangeProposalResponse{
+		Proposal: mapper.ToProtoChangeProposal(proposal),
+	}, nil
 }
 
 func (s *Server) SubmitInitialPublication(ctx context.Context, req *contentpb.SubmitInitialPublicationRequest) (*contentpb.SubmitInitialPublicationResponse, error) {
@@ -35,13 +40,17 @@ func (s *Server) SubmitInitialPublication(ctx context.Context, req *contentpb.Su
 		return nil, err
 	}
 	proposal, err := s.proposals.SubmitInitialPublication(ctx, domain.SubmitInitialPublicationInput{
-		ContentItemID: req.GetContentItemId(), ExpectedRevisionID: req.GetExpectedRevisionId(), AuthorID: actor,
+		ContentItemID:      req.GetContentItemId(),
+		ExpectedRevisionID: req.GetExpectedRevisionId(),
+		AuthorID:           actor,
 	})
 	if err != nil {
 		return nil, toStatusError(err)
 	}
 
-	return &contentpb.SubmitInitialPublicationResponse{Proposal: mapper.ToProtoChangeProposal(proposal)}, nil
+	return &contentpb.SubmitInitialPublicationResponse{
+		Proposal: mapper.ToProtoChangeProposal(proposal),
+	}, nil
 }
 
 func (s *Server) GetChangeProposal(ctx context.Context, req *contentpb.GetChangeProposalRequest) (*contentpb.GetChangeProposalResponse, error) {
@@ -54,7 +63,9 @@ func (s *Server) GetChangeProposal(ctx context.Context, req *contentpb.GetChange
 		return nil, toStatusError(err)
 	}
 
-	return &contentpb.GetChangeProposalResponse{Proposal: mapper.ToProtoChangeProposal(proposal)}, nil
+	return &contentpb.GetChangeProposalResponse{
+		Proposal: mapper.ToProtoChangeProposal(proposal),
+	}, nil
 }
 
 func (s *Server) AppendChangeProposalRevision(ctx context.Context, req *contentpb.AppendChangeProposalRevisionRequest) (*contentpb.AppendChangeProposalRevisionResponse, error) {
@@ -63,15 +74,20 @@ func (s *Server) AppendChangeProposalRevision(ctx context.Context, req *contentp
 		return nil, err
 	}
 	proposal, err := s.proposals.Append(ctx, domain.AppendChangeProposalRevisionInput{
-		ProposalID: req.GetProposalId(), ExpectedHeadID: req.GetExpectedHeadId(),
-		AuthorID: actor, Source: req.GetSource(), Message: req.GetMessage(),
-		Attachments: mapper.FromAttachmentSet(req.GetAttachments()),
+		ProposalID:     req.GetProposalId(),
+		ExpectedHeadID: req.GetExpectedHeadId(),
+		AuthorID:       actor,
+		Source:         req.GetSource(),
+		Message:        req.GetMessage(),
+		Attachments:    mapper.FromAttachmentSet(req.GetAttachments()),
 	})
 	if err != nil {
 		return nil, toStatusError(err)
 	}
 
-	return &contentpb.AppendChangeProposalRevisionResponse{Proposal: mapper.ToProtoChangeProposal(proposal)}, nil
+	return &contentpb.AppendChangeProposalRevisionResponse{
+		Proposal: mapper.ToProtoChangeProposal(proposal),
+	}, nil
 }
 
 func (s *Server) CloseChangeProposal(ctx context.Context, req *contentpb.CloseChangeProposalRequest) (*contentpb.CloseChangeProposalResponse, error) {
@@ -84,7 +100,9 @@ func (s *Server) CloseChangeProposal(ctx context.Context, req *contentpb.CloseCh
 		return nil, toStatusError(err)
 	}
 
-	return &contentpb.CloseChangeProposalResponse{Proposal: mapper.ToProtoChangeProposal(proposal)}, nil
+	return &contentpb.CloseChangeProposalResponse{
+		Proposal: mapper.ToProtoChangeProposal(proposal),
+	}, nil
 }
 
 func (s *Server) RebaseChangeProposal(ctx context.Context, req *contentpb.RebaseChangeProposalRequest) (*contentpb.RebaseChangeProposalResponse, error) {
@@ -94,9 +112,12 @@ func (s *Server) RebaseChangeProposal(ctx context.Context, req *contentpb.Rebase
 	}
 	proposal, err := s.proposals.Rebase(ctx, domain.RebaseChangeProposalInput{
 		AppendChangeProposalRevisionInput: domain.AppendChangeProposalRevisionInput{
-			ProposalID: req.GetProposalId(), ExpectedHeadID: req.GetExpectedHeadId(),
-			AuthorID: actor, Source: req.GetSource(), Message: req.GetMessage(),
-			Attachments: mapper.FromAttachmentSet(req.GetAttachments()),
+			ProposalID:     req.GetProposalId(),
+			ExpectedHeadID: req.GetExpectedHeadId(),
+			AuthorID:       actor,
+			Source:         req.GetSource(),
+			Message:        req.GetMessage(),
+			Attachments:    mapper.FromAttachmentSet(req.GetAttachments()),
 		},
 		BaseRevisionID: req.GetBaseRevisionId(),
 	})
@@ -104,7 +125,9 @@ func (s *Server) RebaseChangeProposal(ctx context.Context, req *contentpb.Rebase
 		return nil, toStatusError(err)
 	}
 
-	return &contentpb.RebaseChangeProposalResponse{Proposal: mapper.ToProtoChangeProposal(proposal)}, nil
+	return &contentpb.RebaseChangeProposalResponse{
+		Proposal: mapper.ToProtoChangeProposal(proposal),
+	}, nil
 }
 
 func (s *Server) ListChangeProposalHistory(ctx context.Context, req *contentpb.ListChangeProposalHistoryRequest) (*contentpb.ListChangeProposalHistoryResponse, error) {
@@ -113,7 +136,10 @@ func (s *Server) ListChangeProposalHistory(ctx context.Context, req *contentpb.L
 		return nil, err
 	}
 	page, err := s.proposals.History(ctx, domain.ChangeProposalHistoryInput{
-		ProposalID: req.GetProposalId(), ActorID: actor, BeforeOrdinal: req.GetBeforeOrdinal(), PageSize: req.GetPageSize(),
+		ProposalID:    req.GetProposalId(),
+		ActorID:       actor,
+		BeforeOrdinal: req.GetBeforeOrdinal(),
+		PageSize:      req.GetPageSize(),
 	})
 	if err != nil {
 		return nil, toStatusError(err)
@@ -128,7 +154,9 @@ func (s *Server) MergeChangeProposal(ctx context.Context, req *contentpb.MergeCh
 		return nil, err
 	}
 	result, err := s.proposals.Merge(ctx, domain.MergeChangeProposalInput{
-		ProposalID: req.GetProposalId(), ExpectedHeadID: req.GetExpectedHeadId(), ActorID: actor,
+		ProposalID:     req.GetProposalId(),
+		ExpectedHeadID: req.GetExpectedHeadId(),
+		ActorID:        actor,
 	})
 	if errors.Is(err, service.ErrAttachmentsPending) {
 		return nil, status.Error(codes.FailedPrecondition, "ATTACHMENTS_PENDING")
@@ -138,7 +166,8 @@ func (s *Server) MergeChangeProposal(ctx context.Context, req *contentpb.MergeCh
 	}
 
 	return &contentpb.MergeChangeProposalResponse{
-		ContentItemId: result.ContentItemID, PublishedRevisionId: result.PublishedRevisionID,
+		ContentItemId:       result.ContentItemID,
+		PublishedRevisionId: result.PublishedRevisionID,
 	}, nil
 }
 
@@ -148,13 +177,18 @@ func (s *Server) GetChangeProposalDiff(ctx context.Context, req *contentpb.GetCh
 		return nil, err
 	}
 	diff, err := s.proposals.Diff(ctx, domain.ChangeProposalDiffInput{
-		ProposalID: req.GetProposalId(), RevisionID: req.GetRevisionId(), ActorID: actor,
+		ProposalID: req.GetProposalId(),
+		RevisionID: req.GetRevisionId(),
+		ActorID:    actor,
 	})
 	if err != nil {
 		return nil, toStatusError(err)
 	}
 
 	return &contentpb.GetChangeProposalDiffResponse{
-		BaseRevisionId: diff.BaseRevisionID, RevisionId: diff.RevisionID, UnifiedDiff: diff.UnifiedDiff, Truncated: diff.Truncated,
+		BaseRevisionId: diff.BaseRevisionID,
+		RevisionId:     diff.RevisionID,
+		UnifiedDiff:    diff.UnifiedDiff,
+		Truncated:      diff.Truncated,
 	}, nil
 }

@@ -14,12 +14,16 @@ type ChangeReviewService struct {
 }
 
 func NewChangeReviewService(store ChangeReviewStore) *ChangeReviewService {
-	return &ChangeReviewService{store: store}
+	return &ChangeReviewService{
+		store: store,
+	}
 }
 
 func (s *ChangeReviewService) CreateThread(ctx context.Context, input domain.CreateReviewThreadInput) (domain.ReviewThread, error) {
 	if !validProposalID(input.ProposalID) || !validProposalID(input.RevisionID) || input.LineNumber < 0 {
-		return domain.ReviewThread{}, validator.Error{Message: "invalid proposal, revision or line number"}
+		return domain.ReviewThread{}, validator.Error{
+			Message: "invalid proposal, revision or line number",
+		}
 	}
 	body, err := reviewText(input.Body, true)
 	if err != nil {
@@ -60,7 +64,9 @@ func (s *ChangeReviewService) ListThreads(ctx context.Context, input domain.Revi
 
 func (s *ChangeReviewService) ListReplies(ctx context.Context, input domain.ReviewReplyPageInput) (domain.ReviewPage[domain.ReviewReply], error) {
 	if input.ThreadID <= 0 {
-		return domain.ReviewPage[domain.ReviewReply]{}, validator.Error{Message: "invalid thread_id"}
+		return domain.ReviewPage[domain.ReviewReply]{}, validator.Error{
+			Message: "invalid thread_id",
+		}
 	}
 	if err := normalizeReviewPage(&input.ReviewPageInput); err != nil {
 		return domain.ReviewPage[domain.ReviewReply]{}, err
@@ -71,10 +77,14 @@ func (s *ChangeReviewService) ListReplies(ctx context.Context, input domain.Revi
 
 func (s *ChangeReviewService) Submit(ctx context.Context, input domain.SubmitReviewDecisionInput) (domain.ReviewDecision, error) {
 	if !validProposalID(input.ProposalID) || !validProposalID(input.RevisionID) {
-		return domain.ReviewDecision{}, validator.Error{Message: "proposal_id and revision_id must be UUIDs"}
+		return domain.ReviewDecision{}, validator.Error{
+			Message: "proposal_id and revision_id must be UUIDs",
+		}
 	}
 	if input.Decision != domain.ReviewApprove && input.Decision != domain.ReviewRequestChanges {
-		return domain.ReviewDecision{}, validator.Error{Message: "decision must be approve or request_changes"}
+		return domain.ReviewDecision{}, validator.Error{
+			Message: "decision must be approve or request_changes",
+		}
 	}
 	reason, err := reviewText(input.Reason, input.Decision == domain.ReviewRequestChanges)
 	if err != nil {
@@ -88,7 +98,9 @@ func (s *ChangeReviewService) Submit(ctx context.Context, input domain.SubmitRev
 
 func (s *ChangeReviewService) Status(ctx context.Context, ref domain.ReviewRevisionRef) (domain.ReviewRevisionStatus, error) {
 	if !validProposalID(ref.ProposalID) || ref.RevisionID != "" && !validProposalID(ref.RevisionID) {
-		return domain.ReviewRevisionStatus{}, validator.Error{Message: "invalid proposal_id or revision_id"}
+		return domain.ReviewRevisionStatus{}, validator.Error{
+			Message: "invalid proposal_id or revision_id",
+		}
 	}
 	ref.RevisionID = strings.ToLower(ref.RevisionID)
 
@@ -97,7 +109,9 @@ func (s *ChangeReviewService) Status(ctx context.Context, ref domain.ReviewRevis
 
 func validateReviewThreadRef(ref domain.ReviewThreadRef) error {
 	if !validProposalID(ref.ProposalID) || ref.ThreadID <= 0 {
-		return validator.Error{Message: "invalid proposal_id or thread_id"}
+		return validator.Error{
+			Message: "invalid proposal_id or thread_id",
+		}
 	}
 
 	return nil
@@ -105,7 +119,9 @@ func validateReviewThreadRef(ref domain.ReviewThreadRef) error {
 
 func normalizeReviewPage(input *domain.ReviewPageInput) error {
 	if !validProposalID(input.ProposalID) || input.AfterID < 0 || input.PageSize < 0 || input.PageSize > 50 {
-		return validator.Error{Message: "invalid proposal or page (maximum page size 50)"}
+		return validator.Error{
+			Message: "invalid proposal or page (maximum page size 50)",
+		}
 	}
 	if input.PageSize == 0 {
 		input.PageSize = 20
@@ -116,11 +132,15 @@ func normalizeReviewPage(input *domain.ReviewPageInput) error {
 
 func reviewText(s string, required bool) (string, error) {
 	if len(s) > 4096 || !utf8.ValidString(s) || strings.IndexByte(s, 0) >= 0 {
-		return "", validator.Error{Message: "review text must be UTF-8 without NUL, up to 4096 bytes"}
+		return "", validator.Error{
+			Message: "review text must be UTF-8 without NUL, up to 4096 bytes",
+		}
 	}
 	s = strings.TrimSpace(s)
 	if required && s == "" {
-		return "", validator.Error{Message: "review text is required"}
+		return "", validator.Error{
+			Message: "review text is required",
+		}
 	}
 
 	return s, nil

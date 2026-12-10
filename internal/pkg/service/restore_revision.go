@@ -13,13 +13,19 @@ func (s *ContentItemService) RestorePublishedRevision(ctx context.Context, input
 	input.ExpectedPublishedID = strings.ToLower(strings.TrimSpace(input.ExpectedPublishedID))
 	input.SourceRevisionID = strings.ToLower(strings.TrimSpace(input.SourceRevisionID))
 	if !validProposalID(input.ContentItemID) {
-		return domain.ContentRevision{}, validator.Error{Message: invalidContentItemIDMessage}
+		return domain.ContentRevision{}, validator.Error{
+			Message: invalidContentItemIDMessage,
+		}
 	}
 	if !validProposalID(input.ExpectedPublishedID) {
-		return domain.ContentRevision{}, validator.Error{Message: invalidExpectedRevisionIDMessage}
+		return domain.ContentRevision{}, validator.Error{
+			Message: invalidExpectedRevisionIDMessage,
+		}
 	}
 	if !validProposalID(input.SourceRevisionID) {
-		return domain.ContentRevision{}, validator.Error{Message: "source_revision_id must be a UUID"}
+		return domain.ContentRevision{}, validator.Error{
+			Message: "source_revision_id must be a UUID",
+		}
 	}
 
 	return s.store.RestorePublishedRevision(ctx, input)

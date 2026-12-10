@@ -25,7 +25,10 @@ type ReviewCheckWorker struct {
 }
 
 func NewReviewCheckWorker(store ReviewCheckStore, source ReviewCandidateSource) *ReviewCheckWorker {
-	return &ReviewCheckWorker{store: store, source: source}
+	return &ReviewCheckWorker{
+		store:  store,
+		source: source,
+	}
 }
 
 func (w *ReviewCheckWorker) CheckNext(ctx context.Context) (bool, error) {
