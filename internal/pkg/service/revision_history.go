@@ -12,9 +12,9 @@ func (s *ContentItemService) RevisionHistory(ctx context.Context, input domain.R
 	input.ContentItemID = strings.ToLower(strings.TrimSpace(input.ContentItemID))
 	switch {
 	case !validProposalID(input.ContentItemID):
-		return nil, 0, validator.Error{Message: "content_item_id must be a UUID"}
+		return nil, 0, validator.Error{Message: invalidContentItemIDMessage}
 	case input.PageSize < 0 || input.PageSize > 50:
-		return nil, 0, validator.Error{Message: "page size must be at most 50"}
+		return nil, 0, validator.Error{Message: pageSizeLimitMessage}
 	case input.BeforeRevision < 0:
 		return nil, 0, validator.Error{Message: "before_revision must be non-negative"}
 	}

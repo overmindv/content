@@ -33,12 +33,12 @@ func (p *photoReferences) addBlock(block *ast.FencedCodeBlock, source []byte) er
 		segment := lines.At(i)
 		raw := bytes.Trim(segment.Value(source), " \t\r\n")
 		if len(raw) != 36 {
-			return Error{Message: "ovm-photos entries must be canonical attachment UUIDs"}
+			return Error{Message: invalidInlinePhotosMessage}
 		}
 		id, err := uuid.ParseBytes(raw)
 		value := string(raw)
 		if err != nil || id == uuid.Nil || value != id.String() {
-			return Error{Message: "ovm-photos entries must be canonical attachment UUIDs"}
+			return Error{Message: invalidInlinePhotosMessage}
 		}
 		if slices.Contains(group[:i], value) {
 			return Error{Message: "duplicate photo in ovm-photos block"}

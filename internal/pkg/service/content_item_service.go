@@ -70,7 +70,7 @@ func (s *ContentItemService) List(ctx context.Context, actorID string) (items []
 func (s *ContentItemService) GetPublished(ctx context.Context, id string) (domain.ContentItem, error) {
 	id = strings.ToLower(strings.TrimSpace(id))
 	if !validProposalID(id) {
-		return domain.ContentItem{}, validator.Error{Message: "content_item_id must be a UUID"}
+		return domain.ContentItem{}, validator.Error{Message: invalidContentItemIDMessage}
 	}
 	// A published read must never select the owner's working revision.
 	return s.store.Get(ctx, id, "")

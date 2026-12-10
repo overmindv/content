@@ -13,7 +13,7 @@ import (
 func (s *ContentItemService) GetMaterialModeration(ctx context.Context, id string) (domain.MaterialModeration, error) {
 	id = strings.ToLower(strings.TrimSpace(id))
 	if !validProposalID(id) {
-		return domain.MaterialModeration{}, validator.Error{Message: "material_id must be a UUID"}
+		return domain.MaterialModeration{}, validator.Error{Message: invalidMaterialIDMessage}
 	}
 
 	return s.store.GetMaterialModeration(ctx, id)
@@ -23,10 +23,10 @@ func (s *ContentItemService) SetMaterialModeration(ctx context.Context, input do
 	input.MaterialID = strings.ToLower(strings.TrimSpace(input.MaterialID))
 	input.PublishedRevisionID = strings.ToLower(strings.TrimSpace(input.PublishedRevisionID))
 	if !validProposalID(input.MaterialID) {
-		return domain.MaterialModeration{}, validator.Error{Message: "material_id must be a UUID"}
+		return domain.MaterialModeration{}, validator.Error{Message: invalidMaterialIDMessage}
 	}
 	if !validProposalID(input.PublishedRevisionID) {
-		return domain.MaterialModeration{}, validator.Error{Message: "expected_published_revision_id must be a UUID"}
+		return domain.MaterialModeration{}, validator.Error{Message: invalidExpectedRevisionIDMessage}
 	}
 	if input.Version < 0 {
 		return domain.MaterialModeration{}, validator.Error{Message: "expected_moderation_version must be non-negative"}

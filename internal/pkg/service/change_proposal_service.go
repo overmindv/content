@@ -51,7 +51,7 @@ func (s *ChangeProposalService) SubmitInitialPublication(ctx context.Context, in
 
 func (s *ChangeProposalService) Get(ctx context.Context, id, actorID string) (domain.ChangeProposal, error) {
 	if !validProposalID(id) {
-		return domain.ChangeProposal{}, validator.Error{Message: "proposal_id must be a UUID"}
+		return domain.ChangeProposal{}, validator.Error{Message: invalidProposalIDMessage}
 	}
 
 	return s.store.GetChangeProposal(ctx, id, actorID)
@@ -82,7 +82,7 @@ func (s *ChangeProposalService) Rebase(ctx context.Context, input domain.RebaseC
 
 func (s *ChangeProposalService) validateEdit(ctx context.Context, input domain.AppendChangeProposalRevisionInput) (domain.AppendChangeProposalRevisionInput, error) {
 	if !validProposalID(input.ProposalID) || !validProposalID(input.ExpectedHeadID) {
-		return domain.AppendChangeProposalRevisionInput{}, validator.Error{Message: "proposal_id and expected_head_id must be UUIDs"}
+		return domain.AppendChangeProposalRevisionInput{}, validator.Error{Message: invalidProposalHeadMessage}
 	}
 	if err := validateProposalRevision(input.Source, input.Message); err != nil {
 		return domain.AppendChangeProposalRevisionInput{}, err
@@ -99,7 +99,7 @@ func (s *ChangeProposalService) validateEdit(ctx context.Context, input domain.A
 
 func (s *ChangeProposalService) Close(ctx context.Context, id, actorID string) (domain.ChangeProposal, error) {
 	if !validProposalID(id) {
-		return domain.ChangeProposal{}, validator.Error{Message: "proposal_id must be a UUID"}
+		return domain.ChangeProposal{}, validator.Error{Message: invalidProposalIDMessage}
 	}
 
 	return s.store.CloseChangeProposal(ctx, id, actorID)
@@ -107,7 +107,7 @@ func (s *ChangeProposalService) Close(ctx context.Context, id, actorID string) (
 
 func (s *ChangeProposalService) Merge(ctx context.Context, input domain.MergeChangeProposalInput) (domain.MergeChangeProposalResult, error) {
 	if !validProposalID(input.ProposalID) || !validProposalID(input.ExpectedHeadID) {
-		return domain.MergeChangeProposalResult{}, validator.Error{Message: "proposal_id and expected_head_id must be UUIDs"}
+		return domain.MergeChangeProposalResult{}, validator.Error{Message: invalidProposalHeadMessage}
 	}
 	input.ExpectedHeadID = strings.ToLower(input.ExpectedHeadID)
 
@@ -116,7 +116,7 @@ func (s *ChangeProposalService) Merge(ctx context.Context, input domain.MergeCha
 
 func (s *ChangeProposalService) History(ctx context.Context, input domain.ChangeProposalHistoryInput) (domain.ChangeProposalHistory, error) {
 	if !validProposalID(input.ProposalID) {
-		return domain.ChangeProposalHistory{}, validator.Error{Message: "proposal_id must be a UUID"}
+		return domain.ChangeProposalHistory{}, validator.Error{Message: invalidProposalIDMessage}
 	}
 	if input.BeforeOrdinal < 0 || input.PageSize < 0 || input.PageSize > 50 {
 		return domain.ChangeProposalHistory{}, validator.Error{Message: "invalid history cursor or page size (maximum 50)"}
