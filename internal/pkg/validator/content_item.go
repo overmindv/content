@@ -33,7 +33,7 @@ func ValidateID(id string) error {
 
 func ValidateCreateContentItem(input domain.CreateContentItemInput) error {
 	if !isAllowedContentType(input.Type) {
-		return Error{Message: "type must be one of: article, note, summary, theory"}
+		return Error{Message: invalidTypeMessage}
 	}
 	if input.Status != domain.ContentStatusDraft {
 		return Error{Message: "new content must have draft status"}
@@ -42,10 +42,10 @@ func ValidateCreateContentItem(input domain.CreateContentItemInput) error {
 		return err
 	}
 	if !isSlug(input.Slug) {
-		return Error{Message: "slug must contain lowercase latin letters, digits and single hyphens"}
+		return Error{Message: invalidSlugMessage}
 	}
 	if !isAllowedContentFormat(input.Format) {
-		return Error{Message: "format must be one of: markdown, typst"}
+		return Error{Message: invalidFormatMessage}
 	}
 	if err := validateSource(input.Format, input.Source); err != nil {
 		return err
@@ -72,7 +72,7 @@ func ValidateCreateContentItem(input domain.CreateContentItemInput) error {
 
 func ValidateContentTitle(title string) error {
 	if strings.TrimSpace(title) == "" {
-		return Error{Message: "title is required"}
+		return Error{Message: missingTitleMessage}
 	}
 	if len(title) > 256 || !utf8.ValidString(title) || strings.IndexByte(title, 0) >= 0 {
 		return Error{Message: "title must be UTF-8 text without NUL, up to 256 bytes"}
@@ -86,16 +86,16 @@ func ValidateUpdateContentItem(input domain.UpdateContentItemInput) error {
 		return err
 	}
 	if !isAllowedContentType(input.Type) {
-		return Error{Message: "type must be one of: article, note, summary, theory"}
+		return Error{Message: invalidTypeMessage}
 	}
 	if input.Status != domain.ContentStatusDraft {
 		return Error{Message: "use the publish or archive operation to change status"}
 	}
 	if strings.TrimSpace(input.Title) == "" {
-		return Error{Message: "title is required"}
+		return Error{Message: missingTitleMessage}
 	}
 	if !isSlug(input.Slug) {
-		return Error{Message: "slug must contain lowercase latin letters, digits and single hyphens"}
+		return Error{Message: invalidSlugMessage}
 	}
 
 	return nil
@@ -109,7 +109,7 @@ func ValidateCreateContentRevision(input domain.CreateContentRevisionInput) erro
 		return err
 	}
 	if !isAllowedContentFormat(input.Format) {
-		return Error{Message: "format must be one of: markdown, typst"}
+		return Error{Message: invalidFormatMessage}
 	}
 
 	return validateSource(input.Format, input.Source)

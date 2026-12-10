@@ -15,7 +15,7 @@ import (
 
 func (s *ContentItemService) Catalog(ctx context.Context, filter domain.CatalogFilter, token string) ([]domain.CatalogEntry, string, error) {
 	if filter.PageSize < 0 || filter.PageSize > 50 {
-		return nil, "", validator.Error{Message: "page size must be at most 50"}
+		return nil, "", validator.Error{Message: pageSizeLimitMessage}
 	}
 	if filter.PageSize == 0 {
 		filter.PageSize = 20
