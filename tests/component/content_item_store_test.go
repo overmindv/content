@@ -78,7 +78,9 @@ func TestContentItemStoreCRUD(t *testing.T) {
 		t.Errorf("metadata update published the draft: %v", updated.Status)
 	}
 	published, err := store.ChangeState(ctx, domain.ChangeContentItemStateInput{
-		ID: created.ID, ExpectedRevisionID: created.CurrentRevisionID, ActorID: input.CreatedBy,
+		ID:                 created.ID,
+		ExpectedRevisionID: created.CurrentRevisionID,
+		ActorID:            input.CreatedBy,
 	}, domain.ContentStatusPublished)
 	if err != nil || published.PublishedRevisionID != created.CurrentRevisionID {
 		t.Errorf("publish did not set the published revision: %v", err)
@@ -147,18 +149,28 @@ func TestContentItemStoreAccess(t *testing.T) {
 	input.Slug += "-" + uuid.NewString()
 	input.CreatedBy = owner
 	assetID := uuid.NewString()
-	input.Assets = []domain.CreateContentAssetInput{{AssetID: assetID, Kind: domain.AssetKindAttachment}}
+	input.Assets = []domain.CreateContentAssetInput{{
+		AssetID: assetID,
+		Kind:    domain.AssetKindAttachment,
+	}}
 	item, err := store.Create(ctx, input)
 	if err != nil {
 		t.Fatal(err)
 	}
 	update := domain.UpdateContentItemInput{
-		ID: item.ID, Type: item.Type, Status: domain.ContentStatusDraft,
-		Title: item.Title, Slug: item.Slug, UpdatedBy: reader,
+		ID:        item.ID,
+		Type:      item.Type,
+		Status:    domain.ContentStatusDraft,
+		Title:     item.Title,
+		Slug:      item.Slug,
+		UpdatedBy: reader,
 	}
 	changed := domain.CreateContentRevisionInput{
-		ContentItemID: item.ID, ExpectedRevisionID: item.CurrentRevisionID,
-		Format: domain.ContentFormatMarkdown, Source: "# Unpublished", CreatedBy: reader,
+		ContentItemID:      item.ID,
+		ExpectedRevisionID: item.CurrentRevisionID,
+		Format:             domain.ContentFormatMarkdown,
+		Source:             "# Unpublished",
+		CreatedBy:          reader,
 	}
 	assertHidden := func(err error) {
 		t.Helper()
@@ -193,7 +205,11 @@ func TestContentItemStoreAccess(t *testing.T) {
 		t.Errorf("owner draft missing or changed: %v", err)
 	}
 
-	state := domain.ChangeContentItemStateInput{ID: item.ID, ExpectedRevisionID: item.CurrentRevisionID, ActorID: reader}
+	state := domain.ChangeContentItemStateInput{
+		ID:                 item.ID,
+		ExpectedRevisionID: item.CurrentRevisionID,
+		ActorID:            reader,
+	}
 	_, err = store.ChangeState(ctx, state, domain.ContentStatusPublished)
 	assertHidden(err)
 	_, err = store.ChangeState(ctx, state, domain.ContentStatusArchived)
@@ -334,8 +350,11 @@ func TestConcurrentContentRevisionsRequireCurrentBase(t *testing.T) {
 		go func() {
 			<-start
 			_, err := store.CreateRevision(ctx, domain.CreateContentRevisionInput{
-				ContentItemID: item.ID, ExpectedRevisionID: item.CurrentRevisionID,
-				Format: domain.ContentFormatMarkdown, Source: source, CreatedBy: input.CreatedBy,
+				ContentItemID:      item.ID,
+				ExpectedRevisionID: item.CurrentRevisionID,
+				Format:             domain.ContentFormatMarkdown,
+				Source:             source,
+				CreatedBy:          input.CreatedBy,
 			})
 			results <- err
 		}()

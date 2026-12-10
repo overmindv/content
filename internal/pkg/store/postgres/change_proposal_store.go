@@ -73,9 +73,14 @@ func (s *ContentItemStore) OpenChangeProposal(ctx context.Context, input domain.
 	if err = s.insertProposalRevision(ctx, tx, proposalID, headID, "", nil, 1, input.Source, input.Message); err != nil {
 		return domain.ChangeProposal{}, err
 	}
-	target := attachmentRevision{revisionID: headID, proposalID: proposalID}
+	target := attachmentRevision{
+		revisionID: headID,
+		proposalID: proposalID,
+	}
 	if err = s.saveRevisionAttachments(ctx, tx, input.ContentItemID, input.AuthorID,
-		target, attachmentRevision{revisionID: publishedRevisionID}, input.Attachments); err != nil {
+		target, attachmentRevision{
+			revisionID: publishedRevisionID,
+		}, input.Attachments); err != nil {
 		return domain.ChangeProposal{}, err
 	}
 	if err = requireRevisionPhotos(ctx, tx, input.ContentItemID, target, photos); err != nil {
@@ -180,11 +185,19 @@ func (s *ContentItemStore) appendProposalRevision(ctx context.Context, input dom
 	if err = s.insertProposalRevision(ctx, tx, input.ProposalID, nextID, headID, baseOverride, ordinal+1, input.Source, input.Message); err != nil {
 		return domain.ChangeProposal{}, err
 	}
-	source := attachmentRevision{revisionID: baseID}
-	if hasSnapshot {
-		source = attachmentRevision{revisionID: headID, proposalID: input.ProposalID}
+	source := attachmentRevision{
+		revisionID: baseID,
 	}
-	target := attachmentRevision{revisionID: nextID, proposalID: input.ProposalID}
+	if hasSnapshot {
+		source = attachmentRevision{
+			revisionID: headID,
+			proposalID: input.ProposalID,
+		}
+	}
+	target := attachmentRevision{
+		revisionID: nextID,
+		proposalID: input.ProposalID,
+	}
 	if err = s.saveRevisionAttachments(ctx, tx, itemID, input.AuthorID, target, source, input.Attachments); err != nil {
 		return domain.ChangeProposal{}, err
 	}

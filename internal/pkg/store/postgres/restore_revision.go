@@ -43,7 +43,9 @@ func (s *ContentItemStore) RestorePublishedRevision(ctx context.Context, input d
 		if err = validatePublication(ctx, tx, input.ContentItemID, input.SourceRevisionID); err != nil {
 			return err
 		}
-		source := attachmentRevision{revisionID: input.SourceRevisionID}
+		source := attachmentRevision{
+			revisionID: input.SourceRevisionID,
+		}
 		if err = s.requireAttachmentBindings(ctx, tx, input.ContentItemID, source.revisionID); err != nil {
 			return err
 		}
@@ -90,7 +92,9 @@ func (s *ContentItemStore) RestorePublishedRevision(ctx context.Context, input d
 			return err
 		}
 		if err = s.saveRevisionAttachments(ctx, tx, input.ContentItemID, input.ActorID,
-			attachmentRevision{revisionID: revision.ID}, source, nil); err != nil {
+			attachmentRevision{
+				revisionID: revision.ID,
+			}, source, nil); err != nil {
 			return err
 		}
 
@@ -120,7 +124,9 @@ func (s *ContentItemStore) RestorePublishedRevision(ctx context.Context, input d
 			return err
 		}
 		_, err = s.recordMaterialEvent(ctx, tx, updated, activity.MaterialCorrected,
-			activity.MaterialState{InvalidatedRevisionID: item.publishedRevisionID})
+			activity.MaterialState{
+				InvalidatedRevisionID: item.publishedRevisionID,
+			})
 		if err != nil {
 			return err
 		}

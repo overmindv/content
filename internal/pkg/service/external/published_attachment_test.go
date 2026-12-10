@@ -18,7 +18,11 @@ func TestMediaPublishedAttachment(t *testing.T) {
 
 	token := strings.Repeat("a", 32)
 	expiry := time.Now().Add(30 * time.Second)
-	ref := domain.PublishedAttachmentRef{MaterialID: "material", RevisionID: "revision", FileID: "file"}
+	ref := domain.PublishedAttachmentRef{
+		MaterialID: "material",
+		RevisionID: "revision",
+		FileID:     "file",
+	}
 	const link = "https://objects.invalid/media/file?signature=fixture"
 	for _, tc := range []struct {
 		name   string
@@ -27,12 +31,48 @@ func TestMediaPublishedAttachment(t *testing.T) {
 		result domain.AttachmentDownload
 		want   error
 	}{
-		{name: "valid", status: http.StatusOK, result: domain.AttachmentDownload{URL: link, ExpiresAt: expiry}},
-		{name: "expired", status: http.StatusOK, result: domain.AttachmentDownload{URL: link, ExpiresAt: expiry.Add(-time.Minute)}, want: service.ErrMediaUnavailable},
-		{name: "credentials", status: http.StatusOK, result: domain.AttachmentDownload{URL: "https://user@objects.invalid/file?sig=1", ExpiresAt: expiry}, want: service.ErrMediaUnavailable},
-		{name: "oversize", status: http.StatusOK, body: strings.Repeat(" ", 8193), want: service.ErrMediaUnavailable},
-		{name: "unbound", status: http.StatusNotFound, want: service.ErrNotFound},
-		{name: "unauthorized", status: http.StatusForbidden, want: service.ErrMediaUnavailable},
+		{
+			name:   "valid",
+			status: http.StatusOK,
+			result: domain.AttachmentDownload{
+				URL:       link,
+				ExpiresAt: expiry,
+			},
+		},
+		{
+			name:   "expired",
+			status: http.StatusOK,
+			result: domain.AttachmentDownload{
+				URL:       link,
+				ExpiresAt: expiry.Add(-time.Minute),
+			},
+			want: service.ErrMediaUnavailable,
+		},
+		{
+			name:   "credentials",
+			status: http.StatusOK,
+			result: domain.AttachmentDownload{
+				URL:       "https://user@objects.invalid/file?sig=1",
+				ExpiresAt: expiry,
+			},
+			want: service.ErrMediaUnavailable,
+		},
+		{
+			name:   "oversize",
+			status: http.StatusOK,
+			body:   strings.Repeat(" ", 8193),
+			want:   service.ErrMediaUnavailable,
+		},
+		{
+			name:   "unbound",
+			status: http.StatusNotFound,
+			want:   service.ErrNotFound,
+		},
+		{
+			name:   "unauthorized",
+			status: http.StatusForbidden,
+			want:   service.ErrMediaUnavailable,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

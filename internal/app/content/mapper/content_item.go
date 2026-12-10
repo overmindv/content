@@ -118,12 +118,16 @@ func FromAttachmentSet(set *content.AttachmentSet) *domain.AttachmentSet {
 	assets := make([]domain.CreateContentAssetInput, 0, len(set.GetAssets()))
 	for _, asset := range set.GetAssets() {
 		assets = append(assets, domain.CreateContentAssetInput{
-			AssetID: asset.GetAssetId(), Kind: domain.AssetKind(asset.GetKind()),
-			Title: asset.GetTitle(), Position: int(asset.GetPosition()),
+			AssetID:  asset.GetAssetId(),
+			Kind:     domain.AssetKind(asset.GetKind()),
+			Title:    asset.GetTitle(),
+			Position: int(asset.GetPosition()),
 		})
 	}
 
-	return &domain.AttachmentSet{Assets: assets}
+	return &domain.AttachmentSet{
+		Assets: assets,
+	}
 }
 
 func ToProto(item domain.ContentItem) *content.ContentItem {
@@ -158,7 +162,11 @@ func learningFromProto(value *content.ContentLearningMetadata) *dto.LearningMeta
 		return nil
 	}
 
-	return &dto.LearningMetadata{TopicIDs: value.GetTopicIds(), EstimatedMinutes: value.GetEstimatedMinutes(), LearningOutcomes: value.GetLearningOutcomes()}
+	return &dto.LearningMetadata{
+		TopicIDs:         value.GetTopicIds(),
+		EstimatedMinutes: value.GetEstimatedMinutes(),
+		LearningOutcomes: value.GetLearningOutcomes(),
+	}
 }
 
 func learningToDomain(value *dto.LearningMetadata) *domain.LearningMetadata {
@@ -166,7 +174,11 @@ func learningToDomain(value *dto.LearningMetadata) *domain.LearningMetadata {
 		return nil
 	}
 
-	return &domain.LearningMetadata{TopicIDs: value.TopicIDs, EstimatedMinutes: value.EstimatedMinutes, LearningOutcomes: value.LearningOutcomes}
+	return &domain.LearningMetadata{
+		TopicIDs:         value.TopicIDs,
+		EstimatedMinutes: value.EstimatedMinutes,
+		LearningOutcomes: value.LearningOutcomes,
+	}
 }
 
 func ToProtoLearning(value *domain.LearningMetadata) *content.ContentLearningMetadata {
@@ -174,7 +186,11 @@ func ToProtoLearning(value *domain.LearningMetadata) *content.ContentLearningMet
 		return nil
 	}
 
-	return &content.ContentLearningMetadata{TopicIds: value.TopicIDs, EstimatedMinutes: value.EstimatedMinutes, LearningOutcomes: value.LearningOutcomes}
+	return &content.ContentLearningMetadata{
+		TopicIds:         value.TopicIDs,
+		EstimatedMinutes: value.EstimatedMinutes,
+		LearningOutcomes: value.LearningOutcomes,
+	}
 }
 
 func ToProtoList(items []domain.ContentItem) []*content.ContentItem {

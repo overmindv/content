@@ -20,7 +20,9 @@ func (s *ContentItemService) DownloadPublishedAttachment(ctx context.Context, re
 	for _, id := range []*string{&ref.MaterialID, &ref.RevisionID, &ref.FileID} {
 		*id = strings.ToLower(*id)
 		if !validProposalID(*id) {
-			return domain.AttachmentDownload{}, validator.Error{Message: "attachment IDs must be UUIDs"}
+			return domain.AttachmentDownload{}, validator.Error{
+				Message: "attachment IDs must be UUIDs",
+			}
 		}
 	}
 	if err := s.store.CheckPublishedAttachment(ctx, ref); err != nil {

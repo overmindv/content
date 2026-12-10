@@ -21,11 +21,36 @@ type searchCase struct {
 const searchFixtureAuthor = "00000000-0000-4000-8000-000000000023"
 
 func searchCases() []searchCase {
-	base := domain.CatalogFilter{ActorID: "ffffffff-ffff-4fff-8fff-ffffffffffff", PageSize: 20}
+	base := domain.CatalogFilter{
+		ActorID:  "ffffffff-ffff-4fff-8fff-ffffffffffff",
+		PageSize: 20,
+	}
 	cases := []searchCase{
-		{name: "rare"}, {name: "common"}, {name: "short_hit"}, {name: "short_miss"},
-		{name: "cyrillic"}, {name: "topic"}, {name: "author"}, {name: "status"},
-		{name: "cursor"}, {name: "wildcards"}, {name: "owned_draft"},
+		{
+			name: "rare",
+		}, {
+			name: "common",
+		}, {
+			name: "short_hit",
+		}, {
+			name: "short_miss",
+		},
+		{
+			name: "cyrillic",
+		}, {
+			name: "topic",
+		}, {
+			name: "author",
+		}, {
+			name: "status",
+		},
+		{
+			name: "cursor",
+		}, {
+			name: "wildcards",
+		}, {
+			name: "owned_draft",
+		},
 	}
 	terms := []string{"квазикристалл", "алгоритмы", "ал", "zz", "линейная", "квазикристалл",
 		"квазикристалл", "квазикристалл", "квазикристалл", "100% a_b", "алгоритмы"}
@@ -37,7 +62,8 @@ func searchCases() []searchCase {
 	cases[6].filter.AuthorID = searchFixtureAuthor
 	cases[7].filter.Status = domain.ContentStatusPublished
 	cases[8].cursor = &domain.CatalogCursor{
-		CreatedAt: time.Date(2026, 1, 1, 7, 0, 0, 0, time.UTC), ID: "20000000-0000-4000-8000-000000050400",
+		CreatedAt: time.Date(2026, 1, 1, 7, 0, 0, 0, time.UTC),
+		ID:        "20000000-0000-4000-8000-000000050400",
 	}
 	cases[10].filter.ActorID = searchFixtureAuthor
 	cases[10].filter.Status = domain.ContentStatusDraft
@@ -134,8 +160,14 @@ func benchmarkSearchWrite(b *testing.B, store *ContentItemStore) {
 			b.Fatal(err)
 		}
 		_, err = store.Update(b.Context(), domain.UpdateContentItemInput{
-			ID: item.ID, Type: item.Type, Status: item.Status, Title: item.Title + " updated",
-			Slug: item.Slug, Description: item.Description, UpdatedBy: item.CreatedBy, Learning: item.Learning,
+			ID:          item.ID,
+			Type:        item.Type,
+			Status:      item.Status,
+			Title:       item.Title + " updated",
+			Slug:        item.Slug,
+			Description: item.Description,
+			UpdatedBy:   item.CreatedBy,
+			Learning:    item.Learning,
 		})
 		if err != nil {
 			b.Fatal(err)

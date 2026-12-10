@@ -51,17 +51,26 @@ func (s *ContentItemStore) LookupEditorialScores(ctx context.Context, topic stri
 	}
 	result := make([]domain.EditorialScore, len(ids))
 	for index, id := range ids {
-		result[index] = domain.EditorialScore{UserID: id, Points: found[id]}
+		result[index] = domain.EditorialScore{
+			UserID: id,
+			Points: found[id],
+		}
 	}
 
 	return result, nil
 }
 
 type editorialAward struct {
-	id, eventID, proposalID, proposalRevisionID, publishedRevisionID string
-	topicID, userID, kind                                            string
-	points                                                           int64
-	occurredAt                                                       time.Time
+	id                  string
+	eventID             string
+	proposalID          string
+	proposalRevisionID  string
+	publishedRevisionID string
+	topicID             string
+	userID              string
+	kind                string
+	points              int64
+	occurredAt          time.Time
 }
 
 func (s *ContentItemStore) recordEditorialAwards(ctx context.Context, tx pgx.Tx, events []activity.Event[activity.EditorialContribution]) error {
@@ -74,9 +83,18 @@ func (s *ContentItemStore) recordEditorialAwards(ctx context.Context, tx pgx.Tx,
 	awards := make([]editorialAward, 0, len(events))
 	for _, event := range events {
 		payload := event.Payload
-		award := editorialAward{id: uuid.NewString(), eventID: event.EventID, proposalID: payload.ProposalID,
-			proposalRevisionID: payload.ProposalRevisionID, publishedRevisionID: event.RevisionID,
-			topicID: payload.TopicID, userID: payload.AuthorID, kind: "contribution", points: 10, occurredAt: event.OccurredAt.UTC()}
+		award := editorialAward{
+			id:                  uuid.NewString(),
+			eventID:             event.EventID,
+			proposalID:          payload.ProposalID,
+			proposalRevisionID:  payload.ProposalRevisionID,
+			publishedRevisionID: event.RevisionID,
+			topicID:             payload.TopicID,
+			userID:              payload.AuthorID,
+			kind:                "contribution",
+			points:              10,
+			occurredAt:          event.OccurredAt.UTC(),
+		}
 		if event.EventType == activity.ReviewAccepted {
 			if payload.ReviewerID == payload.AuthorID {
 				continue
@@ -122,7 +140,13 @@ func recordEditorialBatch(ctx context.Context, tx pgx.Tx, awards []editorialAwar
 	if err != nil {
 		return err
 	}
-	type knownAward struct{ User, Kind, Topic, Revision, Publication string }
+	type knownAward struct {
+		User        string
+		Kind        string
+		Topic       string
+		Revision    string
+		Publication string
+	}
 	known, err := pgx.CollectRows(rows, pgx.RowToStructByPos[knownAward])
 	if err != nil {
 		return err
@@ -197,8 +221,10 @@ func (s *ContentItemStore) revokeEditorialRevision(ctx context.Context, tx pgx.T
 		return err
 	}
 	type reversal struct {
-		ID, TopicID, UserID string
-		Points              int64
+		ID      string
+		TopicID string
+		UserID  string
+		Points  int64
 	}
 	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[reversal])
 	if err != nil {

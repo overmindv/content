@@ -41,7 +41,10 @@ func TestMediaClientRejectsInvalidConfig(t *testing.T) {
 	t.Parallel()
 
 	token := strings.Repeat("m", 32)
-	for _, cfg := range []struct{ url, token string }{
+	for _, cfg := range []struct {
+		url   string
+		token string
+	}{
 		{"", token},
 		{"https://user@example.invalid", token},
 		{"https://example.invalid?scope=other", token},

@@ -33,11 +33,15 @@ func NewMediaClient(address, token string) (*MediaClient, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxConnsPerHost = 16
 
-	return &MediaClient{base: base, token: token, http: &http.Client{
-		Transport:     transport,
-		Timeout:       3 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}, nil
+	return &MediaClient{
+		base:  base,
+		token: token,
+		http: &http.Client{
+			Transport:     transport,
+			Timeout:       3 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+	}, nil
 }
 
 func (c *MediaClient) CheckAttachments(ctx context.Context, actorID string, ids []string) error {

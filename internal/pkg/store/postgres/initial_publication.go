@@ -69,7 +69,9 @@ func (s *ContentItemStore) SubmitInitialPublication(ctx context.Context, input d
 		return domain.ChangeProposal{}, err
 	}
 	if !hasTopic {
-		return domain.ChangeProposal{}, validator.Error{Message: "a topic is required for initial publication review"}
+		return domain.ChangeProposal{}, validator.Error{
+			Message: "a topic is required for initial publication review",
+		}
 	}
 	if openID != "" {
 		if err = s.invalidateInitialPublication(ctx, tx, input.ContentItemID, input.AuthorID); err != nil {
@@ -100,9 +102,14 @@ func (s *ContentItemStore) SubmitInitialPublication(ctx context.Context, input d
 	if err = s.insertProposalRevision(ctx, tx, proposalID, headID, "", nil, 1, source, ""); err != nil {
 		return domain.ChangeProposal{}, err
 	}
-	target := attachmentRevision{revisionID: headID, proposalID: proposalID}
+	target := attachmentRevision{
+		revisionID: headID,
+		proposalID: proposalID,
+	}
 	if err = s.saveRevisionAttachments(ctx, tx, input.ContentItemID, input.AuthorID,
-		target, attachmentRevision{revisionID: item.revisionID}, nil); err != nil {
+		target, attachmentRevision{
+			revisionID: item.revisionID,
+		}, nil); err != nil {
 		return domain.ChangeProposal{}, err
 	}
 

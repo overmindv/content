@@ -25,7 +25,9 @@ var markdownParser = goldmark.New(goldmark.WithExtensions(extension.GFM)).Parser
 
 func ValidateSourceSize(size int) error {
 	if size > MaxSourceBytes {
-		return Error{Message: "source exceeds 128 KiB"}
+		return Error{
+			Message: "source exceeds 128 KiB",
+		}
 	}
 
 	return nil
@@ -33,7 +35,9 @@ func ValidateSourceSize(size int) error {
 
 func ValidateAssetCount(count int) error {
 	if count > MaxAssets {
-		return Error{Message: "too many attachments (maximum 32)"}
+		return Error{
+			Message: "too many attachments (maximum 32)",
+		}
 	}
 
 	return nil
@@ -47,7 +51,9 @@ func ValidatePublishableSource(format domain.ContentFormat, source string) error
 
 func PublishablePhotoIDs(format domain.ContentFormat, source string) ([]string, error) {
 	if format != domain.ContentFormatMarkdown {
-		return nil, Error{Message: "only markdown can be published"}
+		return nil, Error{
+			Message: "only markdown can be published",
+		}
 	}
 
 	return sourcePhotoIDs(format, source)
@@ -64,10 +70,14 @@ func sourcePhotoIDs(format domain.ContentFormat, source string) ([]string, error
 		return nil, err
 	}
 	if !utf8.ValidString(source) || strings.IndexByte(source, 0) >= 0 {
-		return nil, Error{Message: "source must be UTF-8 text without NUL"}
+		return nil, Error{
+			Message: "source must be UTF-8 text without NUL",
+		}
 	}
 	if strings.TrimSpace(source) == "" {
-		return nil, Error{Message: "source is required"}
+		return nil, Error{
+			Message: "source is required",
+		}
 	}
 	if format != domain.ContentFormatMarkdown {
 		return nil, nil
@@ -85,9 +95,13 @@ func sourcePhotoIDs(format domain.ContentFormat, source string) ([]string, error
 		var target []byte
 		switch node := node.(type) {
 		case *ast.RawHTML, *ast.HTMLBlock:
-			return ast.WalkStop, Error{Message: "raw HTML is not allowed"}
+			return ast.WalkStop, Error{
+				Message: "raw HTML is not allowed",
+			}
 		case *ast.Image:
-			return ast.WalkStop, Error{Message: "inline images are not allowed"}
+			return ast.WalkStop, Error{
+				Message: "inline images are not allowed",
+			}
 		case *ast.FencedCodeBlock:
 			if string(node.Language(input)) == PhotoBlockLanguage {
 				if err := photos.addBlock(node, input); err != nil {
@@ -106,10 +120,14 @@ func sourcePhotoIDs(format domain.ContentFormat, source string) ([]string, error
 
 		links++
 		if links > maxLinks {
-			return ast.WalkStop, Error{Message: "too many links (maximum 128)"}
+			return ast.WalkStop, Error{
+				Message: "too many links (maximum 128)",
+			}
 		}
 		if len(target) > maxLinkBytes || !isAllowedLink(html.UnescapeString(string(target))) {
-			return ast.WalkStop, Error{Message: "links must be HTTPS URLs or anchors up to 2048 bytes"}
+			return ast.WalkStop, Error{
+				Message: "links must be HTTPS URLs or anchors up to 2048 bytes",
+			}
 		}
 
 		return ast.WalkContinue, nil

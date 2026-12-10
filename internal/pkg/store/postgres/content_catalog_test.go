@@ -10,7 +10,11 @@ import (
 func TestCatalogQueryFiltersTitleCaseInsensitively(t *testing.T) {
 	t.Parallel()
 
-	query, args := catalogQuery(domain.CatalogFilter{ActorID: "actor", Search: "Линейная", PageSize: 5}, nil)
+	query, args := catalogQuery(domain.CatalogFilter{
+		ActorID:  "actor",
+		Search:   "Линейная",
+		PageSize: 5,
+	}, nil)
 
 	if !strings.Contains(query, "i.title ILIKE") {
 		t.Fatalf("catalog search must be case-insensitive, query: %s", query)

@@ -53,15 +53,27 @@ func TestMaterialTimeBackfill(t *testing.T) {
 		t.Helper()
 		id := uuid.NewString()
 		raw, err := json.Marshal(activity.Event[activity.MaterialState]{
-			EventID: id, EventType: kind, OccurredAt: stamp, SchemaVersion: 1, AggregateID: key(i),
-			AggregateVersion: version, RevisionID: rev, Payload: state,
+			EventID:          id,
+			EventType:        kind,
+			OccurredAt:       stamp,
+			SchemaVersion:    1,
+			AggregateID:      key(i),
+			AggregateVersion: version,
+			RevisionID:       rev,
+			Payload:          state,
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 		exec(`INSERT INTO pg_temp.outbox (id, topic, message_key, message_value) VALUES ($1, $2, $3, $4)`, id, stream, key(i), raw)
 	}
-	visible := activity.MaterialState{Metadata: &activity.ResourceMetadata{Title: "Graph algorithms", Type: "note", Format: "markdown"}}
+	visible := activity.MaterialState{
+		Metadata: &activity.ResourceMetadata{
+			Title:  "Graph algorithms",
+			Type:   "note",
+			Format: "markdown",
+		},
+	}
 	for _, row := range []struct {
 		i       int
 		version int64
@@ -75,7 +87,10 @@ func TestMaterialTimeBackfill(t *testing.T) {
 	known := at.Add(time.Hour).Truncate(time.Microsecond)
 	addVersion(6, 8, false, &known)
 	addEvent(topic, 1, 2, revision, activity.MaterialWithdrawn, at.Add(time.Minute),
-		activity.MaterialState{Tombstone: true, InvalidatedRevisionID: revision})
+		activity.MaterialState{
+			Tombstone:             true,
+			InvalidatedRevisionID: revision,
+		})
 	addEvent(topic, 1, 1, revision, activity.MaterialPublished, at, visible)
 	addEvent(topic, 2, 3, revision, activity.MaterialRestored, at.Add(-time.Minute), visible)
 	addEvent("another.topic", 2, 5, revision, activity.MaterialPublished, at, visible)
@@ -88,7 +103,12 @@ func TestMaterialTimeBackfill(t *testing.T) {
 	addEvent(topic, 6, 8, revision, activity.MaterialPublished, at, visible)
 	addEvent(topic, 7, 9, uuid.NewString(), activity.MaterialPublished, at, visible)
 
-	opts := postgres.MaterialTimeOptions{Topic: topic, BatchSize: 2, Batches: 2, EventLimit: 2}
+	opts := postgres.MaterialTimeOptions{
+		Topic:      topic,
+		BatchSize:  2,
+		Batches:    2,
+		EventLimit: 2,
+	}
 	report, err := postgres.BackfillMaterialTimes(ctx, conn, opts)
 	if err != nil || report.Complete || report.NextAfter == nil || report.NextAfter.MaterialID.String() != key(2) ||
 		report.NextAfter.Version != 3 || report.Scanned != 4 || report.Matched != 3 || report.Legacy != 1 || report.Updated != 0 {

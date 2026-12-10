@@ -67,7 +67,11 @@ func newSearchFixtureWithOfflineIndexes(tb testing.TB, seed, offlineIndexes bool
 		tb.Fatal(err)
 	}
 	tb.Cleanup(pool.Close)
-	f := &searchFixture{pool: pool, config: config.ConnConfig, schema: schema}
+	f := &searchFixture{
+		pool:   pool,
+		config: config.ConnConfig,
+		schema: schema,
+	}
 	dir := tb.TempDir()
 	destination, err := os.OpenRoot(dir)
 	if err != nil {

@@ -204,7 +204,10 @@ func (s *ContentItemStore) readLegacyRows(ctx context.Context, query pg.Statemen
 	found := false
 	control := make([]any, len(rows.FieldDescriptions()))
 	control[0], control[1] = &allowed, &bytes
-	payload := legacyPayload{rows: rows, prefix: make([]any, 2, len(control))}
+	payload := legacyPayload{
+		rows:   rows,
+		prefix: make([]any, 2, len(control)),
+	}
 	for rows.Next() {
 		// Budget CTE один для всего ответа; его поля достаточно декодировать в первой строке.
 		if !found {

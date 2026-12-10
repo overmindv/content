@@ -27,27 +27,40 @@ func TestMaterialModeration(t *testing.T) {
 	file := uuid.NewString()
 	draft := builders.ContentItem()
 	draft.CreatedBy, draft.Slug = f.owner, draft.Slug+"-"+uuid.NewString()
-	draft.Assets = []domain.CreateContentAssetInput{{AssetID: file, Kind: domain.AssetKindAttachment}}
+	draft.Assets = []domain.CreateContentAssetInput{{
+		AssetID: file,
+		Kind:    domain.AssetKindAttachment,
+	}}
 	created, err := f.store.Create(f.ctx, draft)
 	if err != nil {
 		t.Fatal(err)
 	}
 	item := f.state(t, created, domain.ContentStatusPublished)
-	attachment := domain.PublishedAttachmentRef{MaterialID: item.ID, RevisionID: item.PublishedRevisionID, FileID: file}
+	attachment := domain.PublishedAttachmentRef{
+		MaterialID: item.ID,
+		RevisionID: item.PublishedRevisionID,
+		FileID:     file,
+	}
 	if err := f.store.CheckPublishedAttachment(f.ctx, attachment); err != nil {
 		t.Fatal(err)
 	}
 	actor, reader := uuid.NewString(), uuid.NewString()
 	proposal, err := f.store.OpenChangeProposal(f.ctx, domain.OpenChangeProposalInput{
-		ContentItemID: item.ID, BaseRevisionID: item.PublishedRevisionID, AuthorID: reader, Source: "# Suggestion",
+		ContentItemID:  item.ID,
+		BaseRevisionID: item.PublishedRevisionID,
+		AuthorID:       reader,
+		Source:         "# Suggestion",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	input := domain.SetMaterialModerationInput{
-		ActorID: actor, Reason: "private moderator evidence",
+		ActorID: actor,
+		Reason:  "private moderator evidence",
 		MaterialModeration: domain.MaterialModeration{
-			MaterialID: item.ID, PublishedRevisionID: item.PublishedRevisionID, Hidden: true,
+			MaterialID:          item.ID,
+			PublishedRevisionID: item.PublishedRevisionID,
+			Hidden:              true,
 		},
 	}
 	initial, err := f.store.GetMaterialModeration(f.ctx, item.ID)
@@ -84,37 +97,54 @@ func TestMaterialModeration(t *testing.T) {
 	if err != nil || len(history) != 1 || history[0].ID != item.PublishedRevisionID {
 		t.Errorf("moderation changed revision history: %v", err)
 	}
-	catalog, err := f.store.ListCatalog(f.ctx, domain.CatalogFilter{ActorID: f.owner, AuthorID: f.owner, PageSize: 10}, nil)
+	catalog, err := f.store.ListCatalog(f.ctx, domain.CatalogFilter{
+		ActorID:  f.owner,
+		AuthorID: f.owner,
+		PageSize: 10,
+	}, nil)
 	if err != nil || len(catalog) != 0 {
 		t.Errorf("hidden item listed in catalog: %v", err)
 	}
 	if err := f.store.ConfirmMaterialRead(f.ctx, domain.ConfirmMaterialReadInput{
-		MaterialID: item.ID, RevisionID: item.PublishedRevisionID, ActorID: reader,
+		MaterialID: item.ID,
+		RevisionID: item.PublishedRevisionID,
+		ActorID:    reader,
 	}); !errors.Is(err, service.ErrNotFound) {
 		t.Errorf("hidden material accepted read confirmation: %v", err)
 	}
 	if _, err := f.store.GetChangeProposalDiffSources(f.ctx, domain.ChangeProposalDiffInput{
-		ProposalID: proposal.ID, ActorID: reader,
+		ProposalID: proposal.ID,
+		ActorID:    reader,
 	}); !errors.Is(err, service.ErrProposalNotFound) {
 		t.Errorf("hidden material could be read through diff: %v", err)
 	}
 	if _, err := f.store.OpenChangeProposal(f.ctx, domain.OpenChangeProposalInput{
-		ContentItemID: item.ID, BaseRevisionID: item.PublishedRevisionID, AuthorID: uuid.NewString(), Source: "# Another edit",
+		ContentItemID:  item.ID,
+		BaseRevisionID: item.PublishedRevisionID,
+		AuthorID:       uuid.NewString(),
+		Source:         "# Another edit",
 	}); !errors.Is(err, service.ErrNotFound) {
 		t.Errorf("opened a proposal for hidden material: %v", err)
 	}
 	if _, err := f.store.MergeChangeProposal(f.ctx, domain.MergeChangeProposalInput{
-		ProposalID: proposal.ID, ExpectedHeadID: proposal.Head.ID, ActorID: f.owner,
+		ProposalID:     proposal.ID,
+		ExpectedHeadID: proposal.Head.ID,
+		ActorID:        f.owner,
 	}); !errors.Is(err, service.ErrInvalidState) {
 		t.Errorf("owner could bypass moderation through merge: %v", err)
 	}
 	if _, err := f.store.RestorePublishedRevision(f.ctx, domain.RestorePublishedRevisionInput{
-		ContentItemID: item.ID, ExpectedPublishedID: item.PublishedRevisionID, SourceRevisionID: uuid.NewString(), ActorID: f.owner,
+		ContentItemID:       item.ID,
+		ExpectedPublishedID: item.PublishedRevisionID,
+		SourceRevisionID:    uuid.NewString(),
+		ActorID:             f.owner,
 	}); !errors.Is(err, service.ErrInvalidState) {
 		t.Errorf("owner could bypass moderation through rollback: %v", err)
 	}
 	if _, err := f.store.ChangeState(f.ctx, domain.ChangeContentItemStateInput{
-		ID: item.ID, ExpectedRevisionID: item.CurrentRevisionID, ActorID: f.owner,
+		ID:                 item.ID,
+		ExpectedRevisionID: item.CurrentRevisionID,
+		ActorID:            f.owner,
 	}, domain.ContentStatusPublished); !errors.Is(err, service.ErrInvalidState) {
 		t.Errorf("owner could bypass moderation through publish: %v", err)
 	}
@@ -197,7 +227,10 @@ func TestMaterialModeration(t *testing.T) {
 
 func findMaterialVersion(t *testing.T, f activityFixture, id string, watermark *int64) domain.MaterialVersion {
 	t.Helper()
-	input := domain.MaterialSnapshotInput{PageSize: 20, Watermark: watermark}
+	input := domain.MaterialSnapshotInput{
+		PageSize:  20,
+		Watermark: watermark,
+	}
 	for {
 		page, err := f.store.SnapshotMaterials(f.ctx, input)
 		if err != nil {
@@ -226,9 +259,12 @@ func TestModerationKafkaDelivery(t *testing.T) {
 	item := f.state(t, f.create(t), domain.ContentStatusPublished)
 	published := publishWithoutBaseAttachments(t, f, item)
 	input := domain.SetMaterialModerationInput{
-		ActorID: uuid.NewString(), Reason: "not sent to Kafka",
+		ActorID: uuid.NewString(),
+		Reason:  "not sent to Kafka",
 		MaterialModeration: domain.MaterialModeration{
-			MaterialID: item.ID, PublishedRevisionID: published, Hidden: true,
+			MaterialID:          item.ID,
+			PublishedRevisionID: published,
+			Hidden:              true,
 		},
 	}
 	hidden, err := f.store.SetMaterialModeration(f.ctx, input)
@@ -240,7 +276,10 @@ func TestModerationKafkaDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err = f.store.RestorePublishedRevision(f.ctx, domain.RestorePublishedRevisionInput{
-		ContentItemID: item.ID, ExpectedPublishedID: published, SourceRevisionID: item.PublishedRevisionID, ActorID: f.owner,
+		ContentItemID:       item.ID,
+		ExpectedPublishedID: published,
+		SourceRevisionID:    item.PublishedRevisionID,
+		ActorID:             f.owner,
 	}); err != nil {
 		t.Fatal(err)
 	}

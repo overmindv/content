@@ -22,7 +22,10 @@ func (s *materialCatalogServer) CheckMaterialAvailability(ctx context.Context, r
 	}
 	keys := make([]domain.MaterialVersionKey, len(resources))
 	for i, key := range resources {
-		keys[i] = domain.MaterialVersionKey{MaterialID: key.GetMaterialId(), RevisionID: key.GetRevisionId()}
+		keys[i] = domain.MaterialVersionKey{
+			MaterialID: key.GetMaterialId(),
+			RevisionID: key.GetRevisionId(),
+		}
 	}
 	available, err := s.items.CheckMaterialAvailability(ctx, keys)
 	if err != nil {
@@ -30,8 +33,13 @@ func (s *materialCatalogServer) CheckMaterialAvailability(ctx context.Context, r
 	}
 	items := make([]*contentpb.MaterialVersionKey, 0, len(available))
 	for _, key := range available {
-		items = append(items, &contentpb.MaterialVersionKey{MaterialId: key.MaterialID, RevisionId: key.RevisionID})
+		items = append(items, &contentpb.MaterialVersionKey{
+			MaterialId: key.MaterialID,
+			RevisionId: key.RevisionID,
+		})
 	}
 
-	return &contentpb.CheckMaterialAvailabilityResponse{Resources: items}, nil
+	return &contentpb.CheckMaterialAvailabilityResponse{
+		Resources: items,
+	}, nil
 }

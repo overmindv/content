@@ -66,7 +66,9 @@ func WithOutbox(enabled bool, topic string) StoreOption {
 }
 
 func NewContentItemStore(db *pgxpool.Pool, opts ...StoreOption) *ContentItemStore {
-	store := &ContentItemStore{db: db}
+	store := &ContentItemStore{
+		db: db,
+	}
 	for _, opt := range opts {
 		opt(store)
 	}
@@ -156,9 +158,13 @@ func (s *ContentItemStore) Create(ctx context.Context, input domain.CreateConten
 	if err = s.attachTags(ctx, tx, itemID, input.Tags); err != nil {
 		return domain.ContentItem{}, err
 	}
-	target := attachmentRevision{revisionID: revisionID}
+	target := attachmentRevision{
+		revisionID: revisionID,
+	}
 	if err = s.saveRevisionAttachments(ctx, tx, itemID, input.CreatedBy,
-		target, attachmentRevision{}, &domain.AttachmentSet{Assets: input.Assets}); err != nil {
+		target, attachmentRevision{}, &domain.AttachmentSet{
+			Assets: input.Assets,
+		}); err != nil {
 		return domain.ContentItem{}, err
 	}
 	if err = requireRevisionPhotos(ctx, tx, itemID, target, photos); err != nil {
@@ -199,7 +205,11 @@ func (s *ContentItemStore) enqueueContentItem(ctx context.Context, execer execer
 	if !s.outboxEnabled || s.outboxTopic == "" {
 		return nil
 	}
-	payload, err := json.Marshal(contentItemEvent{Event: eventName, OccurredAt: time.Now().UTC(), Item: item})
+	payload, err := json.Marshal(contentItemEvent{
+		Event:      eventName,
+		OccurredAt: time.Now().UTC(),
+		Item:       item,
+	})
 	if err != nil {
 		return fmt.Errorf("marshal content item event: %w", err)
 	}
@@ -217,7 +227,11 @@ func (s *ContentItemStore) enqueueContentRevision(ctx context.Context, execer ex
 	if !s.outboxEnabled || s.outboxTopic == "" {
 		return nil
 	}
-	payload, err := json.Marshal(contentRevisionEvent{Event: eventContentRevisionCreated, OccurredAt: time.Now().UTC(), Revision: revision})
+	payload, err := json.Marshal(contentRevisionEvent{
+		Event:      eventContentRevisionCreated,
+		OccurredAt: time.Now().UTC(),
+		Revision:   revision,
+	})
 	if err != nil {
 		return fmt.Errorf("marshal content revision event: %w", err)
 	}
@@ -464,7 +478,9 @@ func validatePublication(ctx context.Context, tx pgx.Tx, itemID, revisionID stri
 		return err
 	}
 
-	return requireRevisionPhotos(ctx, tx, itemID, attachmentRevision{revisionID: revisionID}, photos)
+	return requireRevisionPhotos(ctx, tx, itemID, attachmentRevision{
+		revisionID: revisionID,
+	}, photos)
 }
 
 func (s *ContentItemStore) Delete(ctx context.Context, id, actorID string) (domain.ContentItem, error) {
@@ -584,9 +600,13 @@ func (s *ContentItemStore) CreateRevision(ctx context.Context, input domain.Crea
 		return domain.ContentRevision{}, err
 	}
 
-	target := attachmentRevision{revisionID: revision.ID}
+	target := attachmentRevision{
+		revisionID: revision.ID,
+	}
 	if err = s.saveRevisionAttachments(ctx, tx, itemID, input.CreatedBy,
-		target, attachmentRevision{revisionID: current.revisionID}, input.Attachments); err != nil {
+		target, attachmentRevision{
+			revisionID: current.revisionID,
+		}, input.Attachments); err != nil {
 		return domain.ContentRevision{}, err
 	}
 	if err = requireRevisionPhotos(ctx, tx, itemID, target, photos); err != nil {

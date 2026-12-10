@@ -61,8 +61,12 @@ func (s *ContentItemStore) ListRevisionHistory(ctx context.Context, input domain
 		}
 		if id != nil {
 			revisions = append(revisions, domain.RevisionSummary{
-				ID: *id, Revision: *number, Format: domain.ContentFormat(*format),
-				Message: *message, CreatedBy: stringFromPtr(author), CreatedAt: *createdAt,
+				ID:                     *id,
+				Revision:               *number,
+				Format:                 domain.ContentFormat(*format),
+				Message:                *message,
+				CreatedBy:              stringFromPtr(author),
+				CreatedAt:              *createdAt,
 				RestoredFromRevisionID: stringFromPtr(restoredFrom),
 			})
 		}

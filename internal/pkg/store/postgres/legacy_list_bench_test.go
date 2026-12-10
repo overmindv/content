@@ -21,14 +21,52 @@ func BenchmarkLegacyContentList(b *testing.B) {
 		source  string
 		reject  bool
 	}{
-		{name: "1", count: 1, source: "small"},
-		{name: "20", count: 20, source: "small"},
-		{name: "100", count: 100, source: "small"},
-		{name: "too_many", count: 101, source: "small", reject: true},
-		{name: "total_bytes", count: 20, source: strings.Repeat("x", 128<<10), reject: true},
-		{name: "legacy_source", count: 1, source: strings.Repeat("x", 4<<20), reject: true},
-		{name: "many_assets", count: 10, assets: 10000, source: "small"},
-		{name: "analyzed_assets", count: 10, assets: 10000, source: "small", analyze: true},
+		{
+			name:   "1",
+			count:  1,
+			source: "small",
+		},
+		{
+			name:   "20",
+			count:  20,
+			source: "small",
+		},
+		{
+			name:   "100",
+			count:  100,
+			source: "small",
+		},
+		{
+			name:   "too_many",
+			count:  101,
+			source: "small",
+			reject: true,
+		},
+		{
+			name:   "total_bytes",
+			count:  20,
+			source: strings.Repeat("x", 128<<10),
+			reject: true,
+		},
+		{
+			name:   "legacy_source",
+			count:  1,
+			source: strings.Repeat("x", 4<<20),
+			reject: true,
+		},
+		{
+			name:   "many_assets",
+			count:  10,
+			assets: 10000,
+			source: "small",
+		},
+		{
+			name:    "analyzed_assets",
+			count:   10,
+			assets:  10000,
+			source:  "small",
+			analyze: true,
+		},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			store, trace, author := legacyFixture(b, tc.count, tc.source)

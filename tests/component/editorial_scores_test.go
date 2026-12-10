@@ -52,7 +52,10 @@ func TestEditorialScoresUseAcceptedRevisionAndCompensateRollback(t *testing.T) {
 		t.Fatal("merge replay awarded twice", err)
 	}
 	restored, err := f.store.RestorePublishedRevision(t.Context(), domain.RestorePublishedRevisionInput{
-		ContentItemID: f.item.ID, ExpectedPublishedID: merged.PublishedRevisionID, SourceRevisionID: base, ActorID: f.owner,
+		ContentItemID:       f.item.ID,
+		ExpectedPublishedID: merged.PublishedRevisionID,
+		SourceRevisionID:    base,
+		ActorID:             f.owner,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +66,10 @@ func TestEditorialScoresUseAcceptedRevisionAndCompensateRollback(t *testing.T) {
 		}
 	}
 	if _, err := f.store.RestorePublishedRevision(t.Context(), domain.RestorePublishedRevisionInput{
-		ContentItemID: f.item.ID, ExpectedPublishedID: merged.PublishedRevisionID, SourceRevisionID: base, ActorID: f.owner,
+		ContentItemID:       f.item.ID,
+		ExpectedPublishedID: merged.PublishedRevisionID,
+		SourceRevisionID:    base,
+		ActorID:             f.owner,
 	}); !errors.Is(err, service.ErrRevisionConflict) {
 		t.Error("stale rollback accepted", err)
 	}
@@ -101,13 +107,24 @@ func TestEditorialDailyLimitsAcrossTopicsAndConcurrentMerges(t *testing.T) {
 		f := newMergeFixture(t, postgres.WithEditorialScores())
 		p := f.proposal(author, "# Concurrent contribution", nil)
 		if err := f.store.AssignReviewers(t.Context(), domain.ReviewAssignmentRequest{
-			ProposalID: p.ID, RevisionID: p.Head.ID, TopicID: f.topic, RankedCandidateIDs: []string{f.owner, reviewer},
+			ProposalID:         p.ID,
+			RevisionID:         p.Head.ID,
+			TopicID:            f.topic,
+			RankedCandidateIDs: []string{f.owner, reviewer},
 		}); err != nil {
 			t.Fatal(err)
 		}
 		for _, user := range []string{f.owner, reviewer} {
-			if _, err := f.store.SubmitReviewDecision(t.Context(), domain.SubmitReviewDecisionInput{ReviewRevisionRef: domain.ReviewRevisionRef{
-				ReviewActor: domain.ReviewActor{ProposalID: p.ID, ActorID: user}, RevisionID: p.Head.ID}, Decision: domain.ReviewApprove}); err != nil {
+			if _, err := f.store.SubmitReviewDecision(t.Context(), domain.SubmitReviewDecisionInput{
+				ReviewRevisionRef: domain.ReviewRevisionRef{
+					ReviewActor: domain.ReviewActor{
+						ProposalID: p.ID,
+						ActorID:    user,
+					},
+					RevisionID: p.Head.ID,
+				},
+				Decision: domain.ReviewApprove,
+			}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -185,7 +202,10 @@ func TestEditorialHTTPSourceReadsStoredScoresAndFailsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	check := domain.ReviewCheck{TopicID: f.topic, ProposalAuthorID: p.AuthorID}
+	check := domain.ReviewCheck{
+		TopicID:          f.topic,
+		ProposalAuthorID: p.AuthorID,
+	}
 	result, err := source.FindReviewCandidates(t.Context(), check)
 	if err != nil || len(result.RankedIDs) != 3 || result.RankedIDs[2] != low || result.RankedIDs[0] != min(f.owner, other) {
 		t.Fatal("stored topic scores were not ranked stably", result, err)
@@ -204,13 +224,24 @@ func TestEditorialSelfReviewDoesNotAddPoints(t *testing.T) {
 	p := f.proposal(f.owner, "# Author contribution", nil)
 	reviewers := []string{uuid.NewString(), uuid.NewString()}
 	if err := f.store.AssignReviewers(t.Context(), domain.ReviewAssignmentRequest{
-		ProposalID: p.ID, RevisionID: p.Head.ID, TopicID: f.topic, RankedCandidateIDs: reviewers,
+		ProposalID:         p.ID,
+		RevisionID:         p.Head.ID,
+		TopicID:            f.topic,
+		RankedCandidateIDs: reviewers,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	for _, user := range reviewers {
-		if _, err := f.store.SubmitReviewDecision(t.Context(), domain.SubmitReviewDecisionInput{ReviewRevisionRef: domain.ReviewRevisionRef{
-			ReviewActor: domain.ReviewActor{ProposalID: p.ID, ActorID: user}, RevisionID: p.Head.ID}, Decision: domain.ReviewApprove}); err != nil {
+		if _, err := f.store.SubmitReviewDecision(t.Context(), domain.SubmitReviewDecisionInput{
+			ReviewRevisionRef: domain.ReviewRevisionRef{
+				ReviewActor: domain.ReviewActor{
+					ProposalID: p.ID,
+					ActorID:    user,
+				},
+				RevisionID: p.Head.ID,
+			},
+			Decision: domain.ReviewApprove,
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}

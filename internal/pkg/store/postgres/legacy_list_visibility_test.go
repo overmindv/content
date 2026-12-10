@@ -114,12 +114,16 @@ func TestLegacyListAssetLimitPerMaterial(t *testing.T) {
 	}
 }
 
-type cancelLegacyTrace struct{ cancel context.CancelFunc }
+type cancelLegacyTrace struct {
+	cancel context.CancelFunc
+}
 
 // Открытый snapshot не должен блокировать подготовку другой пустой fixture.
 func TestLegacyFixtureWithActiveSnapshot(t *testing.T) { //nolint:paralleltest // Snapshot не должен мешать online-миграциям соседних тестов.
 	store, _, _ := legacyFixture(t, 1, "small")
-	tx, err := store.db.BeginTx(t.Context(), pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+	tx, err := store.db.BeginTx(t.Context(), pgx.TxOptions{
+		IsoLevel: pgx.RepeatableRead,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +220,9 @@ func TestLegacyListLargeAssetPlan(t *testing.T) { //nolint:paralleltest // Тя�
 	if err := store.db.QueryRow(t.Context(), "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+query, args...).Scan(&raw); err != nil {
 		t.Fatal(err)
 	}
-	var plans []struct{ Plan legacyAssetPlan }
+	var plans []struct {
+		Plan legacyAssetPlan
+	}
 	if err := json.Unmarshal(raw, &plans); err != nil || len(plans) != 1 {
 		t.Fatal("invalid asset plan:", err)
 	}

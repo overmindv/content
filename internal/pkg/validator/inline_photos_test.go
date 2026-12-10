@@ -36,7 +36,10 @@ func TestRejectInvalidPhotoBlocks(t *testing.T) {
 	for i := range large {
 		large[i] = uuid.NewString()
 	}
-	for _, tc := range []struct{ name, source string }{
+	for _, tc := range []struct {
+		name   string
+		source string
+	}{
 		{"empty block", "```ovm-photos\n```\n"},
 		{"URL", photoBlock("https://cdn.example.com/image.jpg")},
 		{"path", photoBlock("../image.jpg")},

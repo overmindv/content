@@ -53,7 +53,9 @@ func TestLegacyRevisionCompatibility(t *testing.T) {
 			if err := rows.Err(); err != nil || !reflect.DeepEqual(got, want) {
 				t.Fatal("history changed source, fields or order:", err)
 			}
-			if proto.Size(&contentpb.ListContentRevisionsResponse{Revisions: mapper.ToProtoRevisions(got)}) > service.LegacyRevisionListMaxBytes {
+			if proto.Size(&contentpb.ListContentRevisionsResponse{
+				Revisions: mapper.ToProtoRevisions(got),
+			}) > service.LegacyRevisionListMaxBytes {
 				t.Error("protobuf exceeded budget")
 			}
 			if got, err := store.ListRevisions(t.Context(), id, uuid.NewString()); !errors.Is(err, service.ErrNotFound) || got != nil {
@@ -127,12 +129,34 @@ func TestLegacyRevisionBudgetBeforePayload(t *testing.T) {
 		count int
 		sql   string
 	}{
-		{name: "count", count: 101},
-		{name: "long_history", count: 1000},
-		{name: "source", count: 1, sql: legacyOversizedSourceSQL},
-		{name: "hash", count: 1, sql: legacyOversizedHashSQL},
-		{name: "message", count: 1, sql: legacyOversizedMessageSQL},
-		{name: "total_bytes", count: 20, sql: "UPDATE content_revisions SET source=repeat('x',128*1024)"},
+		{
+			name:  "count",
+			count: 101,
+		},
+		{
+			name:  "long_history",
+			count: 1000,
+		},
+		{
+			name:  "source",
+			count: 1,
+			sql:   legacyOversizedSourceSQL,
+		},
+		{
+			name:  "hash",
+			count: 1,
+			sql:   legacyOversizedHashSQL,
+		},
+		{
+			name:  "message",
+			count: 1,
+			sql:   legacyOversizedMessageSQL,
+		},
+		{
+			name:  "total_bytes",
+			count: 20,
+			sql:   "UPDATE content_revisions SET source=repeat('x',128*1024)",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -177,7 +201,9 @@ func TestLegacyRevisionExactByteBudget(t *testing.T) {
 			if err != nil || len(got) != 1 || len(got[0].Source) != service.LegacyRevisionListMaxBytes-legacyRevisionBytes {
 				t.Fatal("exact UTF-8 byte budget should fit:", err)
 			}
-			if proto.Size(&contentpb.ListContentRevisionsResponse{Revisions: mapper.ToProtoRevisions(got)}) > service.LegacyRevisionListMaxBytes {
+			if proto.Size(&contentpb.ListContentRevisionsResponse{
+				Revisions: mapper.ToProtoRevisions(got),
+			}) > service.LegacyRevisionListMaxBytes {
 				t.Error("exact budget exceeded protobuf limit")
 			}
 		} else if !errors.Is(err, service.ErrLegacyRevisionListLimit) || got != nil {

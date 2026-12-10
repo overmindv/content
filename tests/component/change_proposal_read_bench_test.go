@@ -26,13 +26,20 @@ func BenchmarkProposalRead(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	state := domain.ChangeContentItemStateInput{ID: item.ID, ActorID: input.CreatedBy, ExpectedRevisionID: item.CurrentRevisionID}
+	state := domain.ChangeContentItemStateInput{
+		ID:                 item.ID,
+		ActorID:            input.CreatedBy,
+		ExpectedRevisionID: item.CurrentRevisionID,
+	}
 	if _, publishErr := store.ChangeState(ctx, state, domain.ContentStatusPublished); publishErr != nil {
 		b.Fatal(publishErr)
 	}
 	author := uuid.NewString()
 	proposal, err := store.OpenChangeProposal(ctx, domain.OpenChangeProposalInput{
-		ContentItemID: item.ID, BaseRevisionID: item.CurrentRevisionID, AuthorID: author, Source: "# Suggested wording",
+		ContentItemID:  item.ID,
+		BaseRevisionID: item.CurrentRevisionID,
+		AuthorID:       author,
+		Source:         "# Suggested wording",
 	})
 	if err != nil {
 		b.Fatal(err)
@@ -50,7 +57,12 @@ func BenchmarkProposalRead(b *testing.B) {
 		b.Fatal(seedErr)
 	}
 	b.Run("history", func(b *testing.B) {
-		query := domain.ChangeProposalHistoryInput{ProposalID: proposal.ID, ActorID: author, BeforeOrdinal: 5000, PageSize: 50}
+		query := domain.ChangeProposalHistoryInput{
+			ProposalID:    proposal.ID,
+			ActorID:       author,
+			BeforeOrdinal: 5000,
+			PageSize:      50,
+		}
 		b.ReportAllocs()
 		for b.Loop() {
 			page, err := store.ListChangeProposalHistory(b.Context(), query)
@@ -60,7 +72,10 @@ func BenchmarkProposalRead(b *testing.B) {
 		}
 	})
 	b.Run("diff", func(b *testing.B) {
-		query := domain.ChangeProposalDiffInput{ProposalID: proposal.ID, ActorID: author}
+		query := domain.ChangeProposalDiffInput{
+			ProposalID: proposal.ID,
+			ActorID:    author,
+		}
 		b.ReportAllocs()
 		for b.Loop() {
 			diff, err := store.GetChangeProposalDiffSources(b.Context(), query)

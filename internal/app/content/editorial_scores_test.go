@@ -26,8 +26,11 @@ func TestEditorialLookupRejectsUntrustedOrUnboundedRequests(t *testing.T) {
 	topic, user := uuid.NewString(), uuid.NewString()
 	body := `{"user_ids":["` + user + `"]}`
 	for _, sample := range []struct {
-		name, auth, topic, body string
-		want                    int
+		name  string
+		auth  string
+		topic string
+		body  string
+		want  int
 	}{
 		{"missing token", "", topic, body, http.StatusUnauthorized},
 		{"wrong token", "Bearer other-service-token", topic, body, http.StatusUnauthorized},
@@ -67,7 +70,10 @@ func TestEditorialLookupDoesNotReplaceFailuresWithZero(t *testing.T) {
 	}{
 		{"database error", nil, errors.New("private SQL connection detail")},
 		{"partial result", []domain.EditorialScore{}, nil},
-		{"foreign result", []domain.EditorialScore{{UserID: uuid.NewString(), Points: 10}}, nil},
+		{"foreign result", []domain.EditorialScore{{
+			UserID: uuid.NewString(),
+			Points: 10,
+		}}, nil},
 	} {
 		t.Run(sample.name, func(t *testing.T) {
 			t.Parallel()
@@ -90,17 +96,41 @@ func TestEditorialLookupDoesNotReplaceFailuresWithZero(t *testing.T) {
 
 func TestEditorialScoreConfigurationRequiresSeparateToken(t *testing.T) {
 	t.Parallel()
-	for _, sample := range []config.Config{
-		{EditorialScores: config.EditorialScoresConfig{Mode: "enabeld", Token: scoreReadToken}},
-		{EditorialScores: config.EditorialScoresConfig{Mode: "enabled"}},
-		{EditorialScores: config.EditorialScoresConfig{Mode: "disabled", Token: scoreReadToken}},
-		{EditorialScores: config.EditorialScoresConfig{Mode: "enabled", Token: scoreReadToken}, GRPC: config.GRPCConfig{ServiceToken: scoreReadToken}},
-	} {
-		if _, err := validateEditorialScores(sample); err == nil {
-			t.Error("invalid score configuration accepted")
-		}
+	tests := []struct {
+		name         string
+		mode         string
+		token        string
+		serviceToken string
+		wantEnabled  bool
+	}{
+		{name: "unknown mode", mode: "enabeld", token: scoreReadToken},
+		{name: "missing token", mode: "enabled"},
+		{name: "token with disabled mode", mode: "disabled", token: scoreReadToken},
+		{
+			name:         "shared token",
+			mode:         "enabled",
+			token:        scoreReadToken,
+			serviceToken: scoreReadToken,
+		},
+		{name: "separate token", mode: "enabled", token: scoreReadToken, wantEnabled: true},
 	}
-	if enabled, err := validateEditorialScores(config.Config{EditorialScores: config.EditorialScoresConfig{Mode: "enabled", Token: scoreReadToken}}); err != nil || !enabled {
-		t.Error("valid score configuration rejected", err)
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			enabled, err := validateEditorialScores(config.Config{
+				EditorialScores: config.EditorialScoresConfig{
+					Mode:  tt.mode,
+					Token: tt.token,
+				},
+				GRPC: config.GRPCConfig{
+					ServiceToken: tt.serviceToken,
+				},
+			})
+			if tt.wantEnabled && (err != nil || !enabled) || !tt.wantEnabled && err == nil {
+				t.Errorf("validateEditorialScores() = %t, %v; want enabled = %t", enabled, err, tt.wantEnabled)
+			}
+		})
 	}
 }

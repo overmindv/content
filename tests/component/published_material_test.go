@@ -17,14 +17,21 @@ func TestPublishedMaterialNeverReadsWorkingRevision(t *testing.T) {
 	if _, err := items.GetPublished(ctx, item.ID); !errors.Is(err, service.ErrNotFound) {
 		t.Errorf("draft accessible in published view: %v", err)
 	}
-	state := domain.ChangeContentItemStateInput{ID: item.ID, ActorID: item.CreatedBy, ExpectedRevisionID: item.CurrentRevisionID}
+	state := domain.ChangeContentItemStateInput{
+		ID:                 item.ID,
+		ActorID:            item.CreatedBy,
+		ExpectedRevisionID: item.CurrentRevisionID,
+	}
 	item, err := store.ChangeState(ctx, state, domain.ContentStatusPublished)
 	if err != nil {
 		t.Fatal(err)
 	}
 	draft, err := store.CreateRevision(ctx, domain.CreateContentRevisionInput{
-		ContentItemID: item.ID, CreatedBy: item.CreatedBy, ExpectedRevisionID: item.CurrentRevisionID,
-		Format: domain.ContentFormatMarkdown, Source: "# Unpublished edit",
+		ContentItemID:      item.ID,
+		CreatedBy:          item.CreatedBy,
+		ExpectedRevisionID: item.CurrentRevisionID,
+		Format:             domain.ContentFormatMarkdown,
+		Source:             "# Unpublished edit",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -49,7 +56,11 @@ func TestPublishedMaterialNeverReadsWorkingRevision(t *testing.T) {
 
 func BenchmarkPublishedMaterial(b *testing.B) {
 	store, item := seedRevisionHistory(b, 1, "# First publication")
-	state := domain.ChangeContentItemStateInput{ID: item.ID, ActorID: item.CreatedBy, ExpectedRevisionID: item.CurrentRevisionID}
+	state := domain.ChangeContentItemStateInput{
+		ID:                 item.ID,
+		ActorID:            item.CreatedBy,
+		ExpectedRevisionID: item.CurrentRevisionID,
+	}
 	if _, err := store.ChangeState(b.Context(), state, domain.ContentStatusPublished); err != nil {
 		b.Fatal(err)
 	}

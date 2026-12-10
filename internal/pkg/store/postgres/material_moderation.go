@@ -22,7 +22,9 @@ func (s *ContentItemStore) GetMaterialModeration(ctx context.Context, id string)
 }
 
 func readModeration(row scanner, id string) (domain.MaterialModeration, error) {
-	value := domain.MaterialModeration{MaterialID: id}
+	value := domain.MaterialModeration{
+		MaterialID: id,
+	}
 	err := row.Scan(&value.PublishedRevisionID, &value.Version, &value.Hidden)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.MaterialModeration{}, service.ErrNotFound
@@ -84,7 +86,10 @@ func (s *ContentItemStore) SetMaterialModeration(ctx context.Context, input doma
 		if err != nil {
 			return err
 		}
-		item := domain.ContentItem{ID: input.MaterialID, PublishedRevisionID: value.PublishedRevisionID}
+		item := domain.ContentItem{
+			ID:                  input.MaterialID,
+			PublishedRevisionID: value.PublishedRevisionID,
+		}
 		kind := activity.MaterialWithdrawn
 		invalidatedRevisionID := value.PublishedRevisionID
 		if !value.Hidden {
@@ -96,7 +101,8 @@ func (s *ContentItemStore) SetMaterialModeration(ctx context.Context, input doma
 			}
 		}
 		_, err = s.recordMaterialEvent(ctx, tx, item, kind, activity.MaterialState{
-			Tombstone: value.Hidden, InvalidatedRevisionID: invalidatedRevisionID,
+			Tombstone:             value.Hidden,
+			InvalidatedRevisionID: invalidatedRevisionID,
 		})
 
 		return err

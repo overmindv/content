@@ -35,7 +35,13 @@ func testCatalogSearchParity(t *testing.T) {
 	store := NewContentItemStore(f.pool)
 	cases := searchCases()
 	for _, term := range []string{"%", "_", "%%_", "a_b", "abc", `c\d`, "' OR 1=1 --", "несуществующаястрока"} {
-		cases = append(cases, searchCase{name: term, filter: domain.CatalogFilter{Search: term, PageSize: 20}})
+		cases = append(cases, searchCase{
+			name: term,
+			filter: domain.CatalogFilter{
+				Search:   term,
+				PageSize: 20,
+			},
+		})
 	}
 	baseline := make([][]domain.CatalogEntry, len(cases))
 	for i, tc := range cases {
@@ -60,7 +66,10 @@ func testCatalogSearchParity(t *testing.T) {
 		assertSearchVisibility(t, f, tc.filter, items)
 	}
 	first := baseline[1]
-	cursor := &domain.CatalogCursor{CreatedAt: first[19].CreatedAt, ID: first[19].ID}
+	cursor := &domain.CatalogCursor{
+		CreatedAt: first[19].CreatedAt,
+		ID:        first[19].ID,
+	}
 	next, err := store.ListCatalog(t.Context(), cases[1].filter, cursor)
 	if err != nil || len(next) != 21 || next[0].ID != first[20].ID {
 		t.Fatal("cursor skipped the next item", err)
@@ -149,7 +158,9 @@ func assertSearchPlanning(t *testing.T, f *searchFixture) {
 			t.Fatal("substring search must not reuse a generic prepared plan", err)
 		}
 	}
-	filter := domain.CatalogFilter{PageSize: 20}
+	filter := domain.CatalogFilter{
+		PageSize: 20,
+	}
 	if _, err = store.ListCatalog(t.Context(), filter, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +294,11 @@ func testCatalogSearchRuntimePrivileges(t *testing.T) {
 	if _, err = store.Create(ctx, input); err != nil {
 		t.Fatal("runtime role cannot create material", err)
 	}
-	items, err := store.ListCatalog(ctx, domain.CatalogFilter{ActorID: input.CreatedBy, Search: "материал", PageSize: 20}, nil)
+	items, err := store.ListCatalog(ctx, domain.CatalogFilter{
+		ActorID:  input.CreatedBy,
+		Search:   "материал",
+		PageSize: 20,
+	}, nil)
 	if err != nil || len(items) != 1 {
 		t.Fatal("runtime role cannot search material", err)
 	}
@@ -299,10 +314,18 @@ func testCatalogSearchRuntimePrivileges(t *testing.T) {
 
 func searchWriteInput() domain.CreateContentItemInput {
 	return domain.CreateContentItemInput{
-		Type: domain.ContentTypeArticle, Format: domain.ContentFormatMarkdown, Status: domain.ContentStatusDraft,
-		Title: "Тестовый материал " + uuid.NewString(), Slug: "catalog-write-" + uuid.NewString(),
-		Source: "# Material", CreatedBy: uuid.NewString(),
-		Learning: &domain.LearningMetadata{EstimatedMinutes: 30, LearningOutcomes: []string{"Test outcome"}, TopicIDs: []string{uuid.NewString()}},
+		Type:      domain.ContentTypeArticle,
+		Format:    domain.ContentFormatMarkdown,
+		Status:    domain.ContentStatusDraft,
+		Title:     "Тестовый материал " + uuid.NewString(),
+		Slug:      "catalog-write-" + uuid.NewString(),
+		Source:    "# Material",
+		CreatedBy: uuid.NewString(),
+		Learning: &domain.LearningMetadata{
+			EstimatedMinutes: 30,
+			LearningOutcomes: []string{"Test outcome"},
+			TopicIDs:         []string{uuid.NewString()},
+		},
 	}
 }
 

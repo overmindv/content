@@ -21,11 +21,13 @@ import (
 )
 
 type activityFixture struct {
-	ctx                context.Context
-	pool               *pgxpool.Pool
-	store              *postgres.ContentItemStore
-	material, learning string
-	owner, topic       string
+	ctx      context.Context
+	pool     *pgxpool.Pool
+	store    *postgres.ContentItemStore
+	material string
+	learning string
+	owner    string
+	topic    string
 }
 
 func newActivityFixture(t testing.TB) activityFixture {
@@ -39,8 +41,12 @@ func newActivityFixture(t testing.TB) activityFixture {
 	t.Cleanup(pool.Close)
 	suffix := "-" + uuid.NewString()
 	f := activityFixture{
-		ctx: ctx, pool: pool, owner: uuid.NewString(), topic: uuid.NewString(),
-		material: "material" + suffix, learning: "learning" + suffix,
+		ctx:      ctx,
+		pool:     pool,
+		owner:    uuid.NewString(),
+		topic:    uuid.NewString(),
+		material: "material" + suffix,
+		learning: "learning" + suffix,
 	}
 	f.store = postgres.NewContentItemStore(pool, postgres.WithMaterialActivity(f.material, f.learning))
 	return f
@@ -51,7 +57,10 @@ func (f activityFixture) create(t testing.TB) domain.ContentItem {
 	input := builders.ContentItem()
 	input.CreatedBy, input.Slug = f.owner, input.Slug+"-"+uuid.NewString()
 	input.Source, input.Description = "# Source should never be in activity", "Private description marker"
-	input.Learning = &domain.LearningMetadata{TopicIDs: []string{f.topic}, EstimatedMinutes: 17}
+	input.Learning = &domain.LearningMetadata{
+		TopicIDs:         []string{f.topic},
+		EstimatedMinutes: 17,
+	}
 	item, err := f.store.Create(f.ctx, input)
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +71,9 @@ func (f activityFixture) create(t testing.TB) domain.ContentItem {
 func (f activityFixture) state(t testing.TB, item domain.ContentItem, status domain.ContentStatus) domain.ContentItem {
 	t.Helper()
 	changed, err := f.store.ChangeState(f.ctx, domain.ChangeContentItemStateInput{
-		ID: item.ID, ExpectedRevisionID: item.CurrentRevisionID, ActorID: f.owner,
+		ID:                 item.ID,
+		ExpectedRevisionID: item.CurrentRevisionID,
+		ActorID:            f.owner,
 	}, status)
 	if err != nil {
 		t.Fatal(err)
@@ -117,8 +128,11 @@ func TestMaterialSnapshotAndReplay(t *testing.T) {
 	second := f.state(t, f.create(t), domain.ContentStatusPublished)
 	draft := f.create(t)
 	edited, err := f.store.CreateRevision(f.ctx, domain.CreateContentRevisionInput{
-		ContentItemID: first.ID, ExpectedRevisionID: first.CurrentRevisionID, CreatedBy: f.owner,
-		Format: domain.ContentFormatMarkdown, Source: "# Unpublished draft marker",
+		ContentItemID:      first.ID,
+		ExpectedRevisionID: first.CurrentRevisionID,
+		CreatedBy:          f.owner,
+		Format:             domain.ContentFormatMarkdown,
+		Source:             "# Unpublished draft marker",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -131,7 +145,11 @@ func TestMaterialSnapshotAndReplay(t *testing.T) {
 	if got := readActivity[activity.ReadConfirmation](t, f, f.learning); len(got) != 0 {
 		t.Error("view emitted learning evidence")
 	}
-	read := domain.ConfirmMaterialReadInput{MaterialID: first.ID, RevisionID: edited.ID, ActorID: reader}
+	read := domain.ConfirmMaterialReadInput{
+		MaterialID: first.ID,
+		RevisionID: edited.ID,
+		ActorID:    reader,
+	}
 	if err = f.store.ConfirmMaterialRead(f.ctx, read); !errors.Is(err, service.ErrRevisionConflict) {
 		t.Errorf("confirmed an unpublished revision: %v", err)
 	}
@@ -148,7 +166,9 @@ func TestMaterialSnapshotAndReplay(t *testing.T) {
 		t.Errorf("invalid read confirmations: %+v", confirmed)
 	}
 
-	page, err := f.store.SnapshotMaterials(f.ctx, domain.MaterialSnapshotInput{PageSize: 1})
+	page, err := f.store.SnapshotMaterials(f.ctx, domain.MaterialSnapshotInput{
+		PageSize: 1,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +184,9 @@ func TestMaterialSnapshotAndReplay(t *testing.T) {
 				return
 			}
 			next, err := f.store.SnapshotMaterials(f.ctx, domain.MaterialSnapshotInput{
-				Watermark: &page.Watermark, AfterID: page.NextAfterID, PageSize: 10,
+				Watermark: &page.Watermark,
+				AfterID:   page.NextAfterID,
+				PageSize:  10,
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -200,12 +222,17 @@ func TestMaterialSnapshotAndReplay(t *testing.T) {
 		for _, e := range events {
 			if e.AggregateVersion > watermark && e.AggregateVersion > snapshot[e.AggregateID].Version {
 				snapshot[e.AggregateID] = domain.MaterialVersion{
-					MaterialID: e.AggregateID, RevisionID: e.RevisionID, Version: e.AggregateVersion, State: e.Payload,
+					MaterialID: e.AggregateID,
+					RevisionID: e.RevisionID,
+					Version:    e.AggregateVersion,
+					State:      e.Payload,
 				}
 			}
 		}
 	}
-	current, err := f.store.SnapshotMaterials(f.ctx, domain.MaterialSnapshotInput{PageSize: 100})
+	current, err := f.store.SnapshotMaterials(f.ctx, domain.MaterialSnapshotInput{
+		PageSize: 100,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +251,9 @@ func TestMaterialSnapshotAndReplay(t *testing.T) {
 	}
 	broken := postgres.NewContentItemStore(f.pool, postgres.WithMaterialActivity("invalid\x00", f.learning))
 	if _, err = broken.ChangeState(f.ctx, domain.ChangeContentItemStateInput{
-		ID: draft.ID, ExpectedRevisionID: draft.CurrentRevisionID, ActorID: f.owner,
+		ID:                 draft.ID,
+		ExpectedRevisionID: draft.CurrentRevisionID,
+		ActorID:            f.owner,
 	}, domain.ContentStatusPublished); err == nil || !strings.Contains(err.Error(), "enqueue material activity") {
 		t.Fatalf("expected outbox error: %v", err)
 	}
@@ -232,7 +261,9 @@ func TestMaterialSnapshotAndReplay(t *testing.T) {
 	if err != nil || view.Status != domain.ContentStatusDraft || view.PublishedRevisionID != "" {
 		t.Errorf("publication did not roll back: %+v, %v", view, err)
 	}
-	after, err := f.store.SnapshotMaterials(f.ctx, domain.MaterialSnapshotInput{PageSize: 1})
+	after, err := f.store.SnapshotMaterials(f.ctx, domain.MaterialSnapshotInput{
+		PageSize: 1,
+	})
 	if err != nil || after.Watermark != current.Watermark {
 		t.Errorf("watermark advanced after rollback: %d, %v", after.Watermark, err)
 	}

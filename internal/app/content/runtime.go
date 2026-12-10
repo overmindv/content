@@ -130,7 +130,9 @@ type claimedOutbox interface {
 }
 
 // Ограничиваем воркер публикацией, чтобы обновление Parker не включало очистку outbox.
-type publishingOutbox struct{ claimedOutbox }
+type publishingOutbox struct {
+	claimedOutbox
+}
 
 func reviewCandidateSource(cfg config.Config, topics service.TopicChecker) (service.ReviewCandidateSource, error) {
 	source := cfg.ReviewCandidates
@@ -225,7 +227,9 @@ func newGRPCServer(handler *Server, cfg config.GRPCConfig, extra ...grpc.ServerO
 	)
 	server := grpc.NewServer(append(options, extra...)...)
 	contentpb.RegisterContentServiceServer(server, handler)
-	contentpb.RegisterMaterialCatalogServiceServer(server, &materialCatalogServer{items: handler.itemService})
+	contentpb.RegisterMaterialCatalogServiceServer(server, &materialCatalogServer{
+		items: handler.itemService,
+	})
 	reflection.Register(server)
 
 	return server

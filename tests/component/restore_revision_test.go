@@ -32,8 +32,13 @@ func TestRestorePublishedRevision(t *testing.T) {
 	input := builders.ContentItem()
 	input.CreatedBy, input.Slug = f.owner, input.Slug+"-"+uuid.NewString()
 	input.Source = "# Original published content"
-	input.Assets = []domain.CreateContentAssetInput{{AssetID: file, Kind: domain.AssetKindAttachment}}
-	input.Learning = &domain.LearningMetadata{TopicIDs: []string{f.topic}}
+	input.Assets = []domain.CreateContentAssetInput{{
+		AssetID: file,
+		Kind:    domain.AssetKindAttachment,
+	}}
+	input.Learning = &domain.LearningMetadata{
+		TopicIDs: []string{f.topic},
+	}
 	base, err := items.Create(f.ctx, input)
 	if err != nil {
 		t.Fatal(err)
@@ -43,15 +48,21 @@ func TestRestorePublishedRevision(t *testing.T) {
 	merged := publishWithoutBaseAttachments(t, f, base)
 
 	draft, err := f.store.CreateRevision(f.ctx, domain.CreateContentRevisionInput{
-		ContentItemID: base.ID, ExpectedRevisionID: merged, CreatedBy: f.owner,
-		Format: domain.ContentFormatMarkdown, Source: "# Unpublished draft marker",
+		ContentItemID:      base.ID,
+		ExpectedRevisionID: merged,
+		CreatedBy:          f.owner,
+		Format:             domain.ContentFormatMarkdown,
+		Source:             "# Unpublished draft marker",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	restore := domain.RestorePublishedRevisionInput{
-		ContentItemID: base.ID, ExpectedPublishedID: merged, SourceRevisionID: base.PublishedRevisionID, ActorID: f.owner,
+		ContentItemID:       base.ID,
+		ExpectedPublishedID: merged,
+		SourceRevisionID:    base.PublishedRevisionID,
+		ActorID:             f.owner,
 	}
 	reject := func(actor, source string, want error) {
 		t.Helper()
@@ -109,7 +120,9 @@ func TestRestorePublishedRevision(t *testing.T) {
 		t.Errorf("restore history has %d revisions: %v", len(revisions), err)
 	}
 	history, err := f.store.ListRevisionHistory(f.ctx, domain.RevisionHistoryInput{
-		ContentItemID: base.ID, ActorID: f.owner, PageSize: 1,
+		ContentItemID: base.ID,
+		ActorID:       f.owner,
+		PageSize:      1,
 	})
 	if err != nil || len(history) != 2 || history[0].ID != restored.ID ||
 		history[0].RestoredFromRevisionID != base.PublishedRevisionID || history[1].ID != draft.ID {
@@ -139,21 +152,31 @@ func publishWithoutBaseAttachments(t *testing.T, f activityFixture, base domain.
 	t.Helper()
 	peer := uuid.NewString()
 	proposal, err := f.store.OpenChangeProposal(f.ctx, domain.OpenChangeProposalInput{
-		ContentItemID: base.ID, BaseRevisionID: base.PublishedRevisionID, AuthorID: uuid.NewString(),
-		Source: "# Updated material", Attachments: &domain.AttachmentSet{},
+		ContentItemID:  base.ID,
+		BaseRevisionID: base.PublishedRevisionID,
+		AuthorID:       uuid.NewString(),
+		Source:         "# Updated material",
+		Attachments:    &domain.AttachmentSet{},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err = f.store.AssignReviewers(f.ctx, domain.ReviewAssignmentRequest{
-		ProposalID: proposal.ID, RevisionID: proposal.Head.ID, TopicID: f.topic, RankedCandidateIDs: []string{f.owner, peer},
+		ProposalID:         proposal.ID,
+		RevisionID:         proposal.Head.ID,
+		TopicID:            f.topic,
+		RankedCandidateIDs: []string{f.owner, peer},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	for _, reviewer := range []string{f.owner, peer} {
 		if _, err = f.store.SubmitReviewDecision(f.ctx, domain.SubmitReviewDecisionInput{
 			ReviewRevisionRef: domain.ReviewRevisionRef{
-				ReviewActor: domain.ReviewActor{ProposalID: proposal.ID, ActorID: reviewer}, RevisionID: proposal.Head.ID,
+				ReviewActor: domain.ReviewActor{
+					ProposalID: proposal.ID,
+					ActorID:    reviewer,
+				},
+				RevisionID: proposal.Head.ID,
 			},
 			Decision: domain.ReviewApprove,
 		}); err != nil {
@@ -161,7 +184,9 @@ func publishWithoutBaseAttachments(t *testing.T, f activityFixture, base domain.
 		}
 	}
 	merged, err := f.store.MergeChangeProposal(f.ctx, domain.MergeChangeProposalInput{
-		ProposalID: proposal.ID, ExpectedHeadID: proposal.Head.ID, ActorID: f.owner,
+		ProposalID:     proposal.ID,
+		ExpectedHeadID: proposal.Head.ID,
+		ActorID:        f.owner,
 	})
 	if err != nil {
 		t.Fatal(err)

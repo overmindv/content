@@ -16,7 +16,10 @@ func TestLegacyQueriesBindValues(t *testing.T) {
 	for _, query := range []sqlStatement{
 		legacyItemsQuery(malicious),
 		legacyTagsQuery([]string{malicious}, 10000),
-		legacyAssetsQuery([]domain.ContentItem{{ID: malicious, CurrentRevisionID: malicious}}, 10000),
+		legacyAssetsQuery([]domain.ContentItem{{
+			ID:                malicious,
+			CurrentRevisionID: malicious,
+		}}, 10000),
 	} {
 		sql, args := query.Sql()
 		if strings.Contains(sql, malicious) || len(args) == 0 {

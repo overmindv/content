@@ -19,7 +19,9 @@ const (
 )
 
 // LegacyListLimitError хранит фиксированное сообщение, без данных запроса.
-type LegacyListLimitError struct{ message string }
+type LegacyListLimitError struct {
+	message string
+}
 
 func (e *LegacyListLimitError) Error() string { return e.message }
 

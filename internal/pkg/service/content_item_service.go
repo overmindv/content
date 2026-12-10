@@ -43,7 +43,9 @@ func (s *ContentItemService) Create(ctx context.Context, input domain.CreateCont
 		return domain.ContentItem{}, err
 	}
 	if len(normalized.Assets) != 0 {
-		set, checkErr := checkAttachmentSet(ctx, s.media, normalized.CreatedBy, &domain.AttachmentSet{Assets: normalized.Assets})
+		set, checkErr := checkAttachmentSet(ctx, s.media, normalized.CreatedBy, &domain.AttachmentSet{
+			Assets: normalized.Assets,
+		})
 		if checkErr != nil {
 			return domain.ContentItem{}, checkErr
 		}
@@ -70,7 +72,9 @@ func (s *ContentItemService) List(ctx context.Context, actorID string) (items []
 func (s *ContentItemService) GetPublished(ctx context.Context, id string) (domain.ContentItem, error) {
 	id = strings.ToLower(strings.TrimSpace(id))
 	if !validProposalID(id) {
-		return domain.ContentItem{}, validator.Error{Message: invalidContentItemIDMessage}
+		return domain.ContentItem{}, validator.Error{
+			Message: invalidContentItemIDMessage,
+		}
 	}
 	// A published read must never select the owner's working revision.
 	return s.store.Get(ctx, id, "")
@@ -134,11 +138,16 @@ func (s *ContentItemService) CreateRevision(ctx context.Context, input domain.Cr
 		if err = validator.ValidateContentTitle(title); err != nil {
 			return domain.ContentRevision{}, err
 		}
-		learning, checkErr := s.validateLearningMetadata(ctx, &domain.LearningMetadata{TopicIDs: draft.TopicIDs})
+		learning, checkErr := s.validateLearningMetadata(ctx, &domain.LearningMetadata{
+			TopicIDs: draft.TopicIDs,
+		})
 		if checkErr != nil {
 			return domain.ContentRevision{}, checkErr
 		}
-		normalized.DraftMetadata = &domain.DraftMetadata{Title: title, TopicIDs: learning.TopicIDs}
+		normalized.DraftMetadata = &domain.DraftMetadata{
+			Title:    title,
+			TopicIDs: learning.TopicIDs,
+		}
 	}
 	normalized.Attachments, err = checkAttachmentSet(ctx, s.media, normalized.CreatedBy, input.Attachments)
 	if err != nil {

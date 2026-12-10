@@ -149,16 +149,22 @@ func TestCreateRevisionValidatesDraftMetadata(t *testing.T) {
 
 	svc := NewContentItemService(&storeStub{}, nil)
 	input := domain.CreateContentRevisionInput{
-		ContentItemID: "item-1", ExpectedRevisionID: "c7da7413-aef0-4746-bf62-c80356f7e350",
-		Source: "    code block\n\n",
+		ContentItemID:      "item-1",
+		ExpectedRevisionID: "c7da7413-aef0-4746-bf62-c80356f7e350",
+		Source:             "    code block\n\n",
 	}
 	for _, title := range []string{" ", strings.Repeat("a", 257), "Go\x00"} {
-		input.DraftMetadata = &domain.DraftMetadata{Title: title}
+		input.DraftMetadata = &domain.DraftMetadata{
+			Title: title,
+		}
 		if _, err := svc.CreateRevision(t.Context(), input); !validator.IsValidationError(err) {
 			t.Error("expected title validation error", err)
 		}
 	}
-	input.DraftMetadata = &domain.DraftMetadata{Title: "Go", TopicIDs: []string{"not-a-uuid"}}
+	input.DraftMetadata = &domain.DraftMetadata{
+		Title:    "Go",
+		TopicIDs: []string{"not-a-uuid"},
+	}
 	if _, err := svc.CreateRevision(t.Context(), input); !validator.IsValidationError(err) {
 		t.Error("expected topic validation error", err)
 	}

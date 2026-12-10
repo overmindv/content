@@ -19,14 +19,49 @@ func BenchmarkLegacyRevisionList(b *testing.B) {
 		source string
 		reject bool
 	}{
-		{name: "empty", source: "small"},
-		{name: "1", count: 1, source: "small"},
-		{name: "20", count: 20, source: "small"},
-		{name: "100", count: 100, source: "small"},
-		{name: "1000", count: 1000, source: "small", reject: true},
-		{name: "1000_sources", count: 1000, source: strings.Repeat("x", 32<<10), reject: true},
-		{name: "total_bytes", count: 20, source: strings.Repeat("x", 128<<10), reject: true},
-		{name: "legacy_source", count: 1, source: strings.Repeat("x", 4<<20), reject: true},
+		{
+			name:   "empty",
+			source: "small",
+		},
+		{
+			name:   "1",
+			count:  1,
+			source: "small",
+		},
+		{
+			name:   "20",
+			count:  20,
+			source: "small",
+		},
+		{
+			name:   "100",
+			count:  100,
+			source: "small",
+		},
+		{
+			name:   "1000",
+			count:  1000,
+			source: "small",
+			reject: true,
+		},
+		{
+			name:   "1000_sources",
+			count:  1000,
+			source: strings.Repeat("x", 32<<10),
+			reject: true,
+		},
+		{
+			name:   "total_bytes",
+			count:  20,
+			source: strings.Repeat("x", 128<<10),
+			reject: true,
+		},
+		{
+			name:   "legacy_source",
+			count:  1,
+			source: strings.Repeat("x", 4<<20),
+			reject: true,
+		},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			store, trace, id, owner := legacyRevisionFixture(b, tc.count, tc.source)

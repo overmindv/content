@@ -15,7 +15,11 @@ import (
 func TestInitialPublicationRequiresFreshReview(t *testing.T) {
 	f := newDraftReviewFixture(t, postgres.WithReviewCheckScheduling())
 	ctx := t.Context()
-	request := domain.SubmitInitialPublicationInput{ContentItemID: f.item.ID, ExpectedRevisionID: f.item.CurrentRevisionID, AuthorID: f.owner}
+	request := domain.SubmitInitialPublicationInput{
+		ContentItemID:      f.item.ID,
+		ExpectedRevisionID: f.item.CurrentRevisionID,
+		AuthorID:           f.owner,
+	}
 	foreign := request
 	foreign.AuthorID = uuid.NewString()
 	_, err := f.store.SubmitInitialPublication(ctx, foreign)
@@ -36,11 +40,16 @@ func TestInitialPublicationRequiresFreshReview(t *testing.T) {
 	_, err = f.merge(first)
 	assertPublicationError(t, err, service.ErrReviewRequired)
 	_, err = f.store.ChangeState(ctx, domain.ChangeContentItemStateInput{
-		ID: f.item.ID, ActorID: f.owner, ExpectedRevisionID: request.ExpectedRevisionID,
+		ID:                 f.item.ID,
+		ActorID:            f.owner,
+		ExpectedRevisionID: request.ExpectedRevisionID,
 	}, domain.ContentStatusPublished)
 	assertPublicationError(t, err, service.ErrReviewRequired)
 	_, err = f.store.AppendChangeProposalRevision(ctx, domain.AppendChangeProposalRevisionInput{
-		ProposalID: first.ID, ExpectedHeadID: first.Head.ID, AuthorID: f.owner, Source: "# Not the reviewed draft",
+		ProposalID:     first.ID,
+		ExpectedHeadID: first.Head.ID,
+		AuthorID:       f.owner,
+		Source:         "# Not the reviewed draft",
 	})
 	assertPublicationError(t, err, service.ErrInvalidState)
 
@@ -73,8 +82,11 @@ func TestInitialPublicationRequiresFreshReview(t *testing.T) {
 
 	const editedSource = "# New draft after review"
 	saved, err := f.store.CreateRevision(ctx, domain.CreateContentRevisionInput{
-		ContentItemID: f.item.ID, ExpectedRevisionID: request.ExpectedRevisionID,
-		Format: domain.ContentFormatMarkdown, Source: editedSource, CreatedBy: f.owner,
+		ContentItemID:      f.item.ID,
+		ExpectedRevisionID: request.ExpectedRevisionID,
+		Format:             domain.ContentFormatMarkdown,
+		Source:             editedSource,
+		CreatedBy:          f.owner,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -123,16 +135,28 @@ func TestInitialPublicationKeepsApprovedAttachments(t *testing.T) {
 	ctx := t.Context()
 	fileID := uuid.NewString()
 	saved, err := f.store.CreateRevision(ctx, domain.CreateContentRevisionInput{
-		ContentItemID: f.item.ID, ExpectedRevisionID: f.item.CurrentRevisionID,
-		Format: domain.ContentFormatMarkdown, Source: "# Article with a file", CreatedBy: f.owner,
-		Attachments: &domain.AttachmentSet{Assets: []domain.CreateContentAssetInput{
-			{AssetID: fileID, Kind: domain.AssetKindAttachment},
-		}},
+		ContentItemID:      f.item.ID,
+		ExpectedRevisionID: f.item.CurrentRevisionID,
+		Format:             domain.ContentFormatMarkdown,
+		Source:             "# Article with a file",
+		CreatedBy:          f.owner,
+		Attachments: &domain.AttachmentSet{
+			Assets: []domain.CreateContentAssetInput{
+				{
+					AssetID: fileID,
+					Kind:    domain.AssetKindAttachment,
+				},
+			},
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := domain.SubmitInitialPublicationInput{ContentItemID: f.item.ID, ExpectedRevisionID: saved.ID, AuthorID: f.owner}
+	request := domain.SubmitInitialPublicationInput{
+		ContentItemID:      f.item.ID,
+		ExpectedRevisionID: saved.ID,
+		AuthorID:           f.owner,
+	}
 	_, err = f.store.SubmitInitialPublication(ctx, request)
 	assertPublicationError(t, err, service.ErrAttachmentsPending)
 	if _, err = f.pool.Exec(ctx, `
@@ -144,7 +168,11 @@ func TestInitialPublicationKeepsApprovedAttachments(t *testing.T) {
 		t.Fatal("submission lost its attachment:", first.Head.Assets, err)
 	}
 	if _, err = f.store.Update(ctx, domain.UpdateContentItemInput{
-		ID: f.item.ID, Type: f.item.Type, Title: "Updated title", Slug: f.item.Slug, UpdatedBy: f.owner,
+		ID:        f.item.ID,
+		Type:      f.item.Type,
+		Title:     "Updated title",
+		Slug:      f.item.Slug,
+		UpdatedBy: f.owner,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -173,8 +201,14 @@ func TestInitialPublicationKeepsApprovedAttachments(t *testing.T) {
 
 func initialVote(p domain.ChangeProposal, reviewer string) domain.SubmitReviewDecisionInput {
 	return domain.SubmitReviewDecisionInput{
-		ReviewRevisionRef: domain.ReviewRevisionRef{ReviewActor: domain.ReviewActor{ProposalID: p.ID, ActorID: reviewer}, RevisionID: p.Head.ID},
-		Decision:          domain.ReviewApprove,
+		ReviewRevisionRef: domain.ReviewRevisionRef{
+			ReviewActor: domain.ReviewActor{
+				ProposalID: p.ID,
+				ActorID:    reviewer,
+			},
+			RevisionID: p.Head.ID,
+		},
+		Decision: domain.ReviewApprove,
 	}
 }
 
@@ -182,7 +216,10 @@ func approveInitialDraft(t *testing.T, f mergeFixture, p domain.ChangeProposal, 
 	t.Helper()
 	ctx := t.Context()
 	if err := f.store.AssignReviewers(ctx, domain.ReviewAssignmentRequest{
-		ProposalID: p.ID, RevisionID: p.Head.ID, TopicID: f.topic, RankedCandidateIDs: reviewers,
+		ProposalID:         p.ID,
+		RevisionID:         p.Head.ID,
+		TopicID:            f.topic,
+		RankedCandidateIDs: reviewers,
 	}); err != nil {
 		t.Fatal(err)
 	}
