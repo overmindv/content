@@ -25,6 +25,7 @@ type mergeSource struct {
 	text, message string
 	attachments   attachmentRevision
 	review        domain.ReviewRevisionStatus
+	changedBytes  *int
 }
 
 func (s *ContentItemStore) MergeChangeProposal(ctx context.Context, input domain.MergeChangeProposalInput) (domain.MergeChangeProposalResult, error) {
@@ -157,7 +158,7 @@ func lockProposalMerge(ctx context.Context, tx pgx.Tx, input domain.MergeChangeP
 
 func loadMergeSource(ctx context.Context, tx pgx.Tx, proposalID string, proposal proposalMerge) (mergeSource, error) {
 	var result mergeSource
-	var text, topicID *string
+	var text, topicID, baseText *string
 	var snapshot, verified, unresolved bool
 	proposalRevisionTable := contentChangeProposalRevisions.AS("r")
 	topicTable := contentItemTopics.AS("t")
@@ -165,6 +166,8 @@ func loadMergeSource(ctx context.Context, tx pgx.Tx, proposalID string, proposal
 	query := pg.SELECT(
 		pg.CASE().WHEN(pg.OCTET_LENGTH(proposalRevisionTable.Source).LT_EQ(pg.CAST(valueParam(validator.MaxSourceBytes)).AS_INTEGER())).THEN(proposalRevisionTable.Source),
 		proposalRevisionTable.Message,
+		scalar(pg.SELECT(pg.CASE().WHEN(pg.OCTET_LENGTH(contentRevisions.Source).LT_EQ(pg.CAST(valueParam(validator.MaxSourceBytes)).AS_INTEGER())).THEN(contentRevisions.Source)).
+			FROM(contentRevisions).WHERE(contentRevisions.ID.EQ(uuidParam(proposal.baseID)))),
 		proposalRevisionTable.AttachmentsSnapshot,
 		scalar(pg.SELECT(topicTable.TopicID).
 			FROM(topicTable).
@@ -181,7 +184,7 @@ func loadMergeSource(ctx context.Context, tx pgx.Tx, proposalID string, proposal
 		WHERE(proposalRevisionTable.ProposalID.EQ(uuidParam(proposalID)).
 			AND(proposalRevisionTable.ID.EQ(uuidParam(proposal.headID))))
 	if err := jetQueryRow(ctx, tx, query).
-		Scan(&text, &result.message, &snapshot, &topicID, &verified, &unresolved); err != nil {
+		Scan(&text, &result.message, &baseText, &snapshot, &topicID, &verified, &unresolved); err != nil {
 		return result, err
 	}
 	if topicID == nil || !verified {
@@ -206,6 +209,10 @@ func loadMergeSource(ctx context.Context, tx pgx.Tx, proposalID string, proposal
 		return result, err
 	}
 	result.text = *text
+	if !proposal.initial && baseText != nil {
+		changed := changedEditorialBytes(*baseText, *text)
+		result.changedBytes = &changed
+	}
 	result.attachments = attachmentRevision{revisionID: proposal.baseID}
 	if snapshot {
 		result.attachments = attachmentRevision{proposalID: proposalID, revisionID: proposal.headID}
@@ -316,10 +323,10 @@ func (s *ContentItemStore) publishMergedRevision(ctx context.Context, tx pgx.Tx,
 		return err
 	}
 
-	return s.recordMergePublication(ctx, tx, input.ProposalID, p, source.review)
+	return s.recordMergePublication(ctx, tx, input.ProposalID, p, source.review, source.changedBytes)
 }
 
-func (s *ContentItemStore) recordMergePublication(ctx context.Context, tx pgx.Tx, proposalID string, p proposalMerge, review domain.ReviewRevisionStatus) error {
+func (s *ContentItemStore) recordMergePublication(ctx context.Context, tx pgx.Tx, proposalID string, p proposalMerge, review domain.ReviewRevisionStatus, changedBytes *int) error {
 	item, err := s.get(ctx, tx, p.itemID, "")
 	if err != nil {
 		return err
@@ -332,5 +339,5 @@ func (s *ContentItemStore) recordMergePublication(ctx context.Context, tx pgx.Tx
 		return err
 	}
 
-	return s.enqueueEditorialActivity(ctx, tx, item, version, proposalID, p, review)
+	return s.enqueueEditorialActivity(ctx, tx, item, version, proposalID, p, review, changedBytes)
 }
