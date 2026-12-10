@@ -7,20 +7,62 @@ import (
 
 func TestChangedEditorialBytes(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name, base, proposed string
-		want                 int
+
+	const middle = 100
+	tests := []struct {
+		name     string
+		base     string
+		proposed string
+		want     int
 	}{
-		{"unchanged", "same", "same", 0},
-		{"insertion", "left right", "left new right", 4},
-		{"deletion", "left new right", "left right", 4},
-		{"replacement", "the old line", "the new line", 6},
-		{"intervening text", "X" + strings.Repeat("a", 100) + "Y", "x" + strings.Repeat("a", 100) + "y", 204},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+		{
+			name:     "текст не изменился",
+			base:     "same",
+			proposed: "same",
+		},
+		{
+			name:     "первое слово",
+			proposed: "new",
+			want:     3,
+		},
+		{
+			name:     "вставка в середине",
+			base:     "left right",
+			proposed: "left new right",
+			want:     4,
+		},
+		{
+			name:     "удаление из середины",
+			base:     "left new right",
+			proposed: "left right",
+			want:     4,
+		},
+		{
+			name:     "замена в середине",
+			base:     "the old line",
+			proposed: "the new line",
+			want:     6,
+		},
+		{
+			name:     "между изменениями остался прежний текст",
+			base:     "X" + strings.Repeat("a", middle) + "Y",
+			proposed: "x" + strings.Repeat("a", middle) + "y",
+			want:     204,
+		},
+		{
+			name:     "кириллица считается в байтах",
+			base:     "left right",
+			proposed: "left ёright",
+			want:     2,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if got := changedEditorialBytes(tc.base, tc.proposed); got != tc.want {
-				t.Fatalf("changed bytes = %d, want %d", got, tc.want)
+
+			if got := changedEditorialBytes(tt.base, tt.proposed); got != tt.want {
+				t.Fatalf("changed bytes = %d, want %d", got, tt.want)
 			}
 		})
 	}
