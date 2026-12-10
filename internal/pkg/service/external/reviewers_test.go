@@ -18,7 +18,11 @@ func TestReviewCandidateClient(t *testing.T) {
 	t.Parallel()
 
 	topic, author, assignee, candidate := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
-	check := domain.ReviewCheck{TopicID: topic, ProposalAuthorID: author, AssigneeIDs: []string{assignee}}
+	check := domain.ReviewCheck{
+		TopicID:          topic,
+		ProposalAuthorID: author,
+		AssigneeIDs:      []string{assignee},
+	}
 	tests := []struct {
 		name string
 		body string

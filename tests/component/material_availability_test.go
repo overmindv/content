@@ -18,14 +18,23 @@ func TestMaterialAvailabilityUsesCurrentPublicRevision(t *testing.T) {
 	second := f.state(t, f.create(t), domain.ContentStatusPublished)
 	draft := f.create(t)
 	working, err := f.store.CreateRevision(f.ctx, domain.CreateContentRevisionInput{
-		ContentItemID: first.ID, ExpectedRevisionID: first.CurrentRevisionID, CreatedBy: f.owner,
-		Format: domain.ContentFormatMarkdown, Source: "# Working revision",
+		ContentItemID:      first.ID,
+		ExpectedRevisionID: first.CurrentRevisionID,
+		CreatedBy:          f.owner,
+		Format:             domain.ContentFormatMarkdown,
+		Source:             "# Working revision",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := domain.MaterialVersionKey{MaterialID: first.ID, RevisionID: first.PublishedRevisionID}
-	b := domain.MaterialVersionKey{MaterialID: second.ID, RevisionID: second.PublishedRevisionID}
+	a := domain.MaterialVersionKey{
+		MaterialID: first.ID,
+		RevisionID: first.PublishedRevisionID,
+	}
+	b := domain.MaterialVersionKey{
+		MaterialID: second.ID,
+		RevisionID: second.PublishedRevisionID,
+	}
 	check := func(keys, want []domain.MaterialVersionKey) {
 		t.Helper()
 		got, err := items.CheckMaterialAvailability(f.ctx, keys)
@@ -34,15 +43,32 @@ func TestMaterialAvailabilityUsesCurrentPublicRevision(t *testing.T) {
 		}
 	}
 	check([]domain.MaterialVersionKey{
-		b, {MaterialID: first.ID, RevisionID: working.ID}, a,
-		{MaterialID: draft.ID, RevisionID: draft.CurrentRevisionID}, {MaterialID: first.ID, RevisionID: second.PublishedRevisionID},
+		b, {
+			MaterialID: first.ID,
+			RevisionID: working.ID,
+		}, a,
+		{
+			MaterialID: draft.ID,
+			RevisionID: draft.CurrentRevisionID,
+		}, {
+			MaterialID: first.ID,
+			RevisionID: second.PublishedRevisionID,
+		},
 	}, []domain.MaterialVersionKey{b, a})
 
-	next := domain.MaterialVersionKey{MaterialID: first.ID, RevisionID: publishWithoutBaseAttachments(t, f, first)}
+	next := domain.MaterialVersionKey{
+		MaterialID: first.ID,
+		RevisionID: publishWithoutBaseAttachments(t, f, first),
+	}
 	check([]domain.MaterialVersionKey{a, next}, []domain.MaterialVersionKey{next})
 	_, err = f.store.SetMaterialModeration(f.ctx, domain.SetMaterialModerationInput{
-		ActorID: uuid.NewString(), Reason: "fixture reason",
-		MaterialModeration: domain.MaterialModeration{MaterialID: next.MaterialID, PublishedRevisionID: next.RevisionID, Hidden: true},
+		ActorID: uuid.NewString(),
+		Reason:  "fixture reason",
+		MaterialModeration: domain.MaterialModeration{
+			MaterialID:          next.MaterialID,
+			PublishedRevisionID: next.RevisionID,
+			Hidden:              true,
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -57,7 +83,10 @@ func BenchmarkMaterialAvailability(b *testing.B) {
 	keys := make([]domain.MaterialVersionKey, 0, domain.MaxMaterialAvailabilityBatch)
 	for range domain.MaxMaterialAvailabilityBatch {
 		item := f.state(b, f.create(b), domain.ContentStatusPublished)
-		keys = append(keys, domain.MaterialVersionKey{MaterialID: item.ID, RevisionID: item.PublishedRevisionID})
+		keys = append(keys, domain.MaterialVersionKey{
+			MaterialID: item.ID,
+			RevisionID: item.PublishedRevisionID,
+		})
 	}
 	b.Run("individual", func(b *testing.B) {
 		b.ReportAllocs()

@@ -33,10 +33,27 @@ func TestPublicationRejectsUnsupportedSavedRevisions(t *testing.T) {
 		source     string
 		assetCount int
 	}{
-		{name: "typst", format: domain.ContentFormatTypst, source: "= Typst"},
-		{name: "legacy html", format: domain.ContentFormatMarkdown, source: "<p>Example</p>"},
-		{name: "legacy large source", format: domain.ContentFormatMarkdown, source: strings.Repeat("x", validator.MaxSourceBytes+1)},
-		{name: "legacy attachment count", format: domain.ContentFormatMarkdown, source: "# Attachments", assetCount: validator.MaxAssets + 1},
+		{
+			name:   "typst",
+			format: domain.ContentFormatTypst,
+			source: "= Typst",
+		},
+		{
+			name:   "legacy html",
+			format: domain.ContentFormatMarkdown,
+			source: "<p>Example</p>",
+		},
+		{
+			name:   "legacy large source",
+			format: domain.ContentFormatMarkdown,
+			source: strings.Repeat("x", validator.MaxSourceBytes+1),
+		},
+		{
+			name:       "legacy attachment count",
+			format:     domain.ContentFormatMarkdown,
+			source:     "# Attachments",
+			assetCount: validator.MaxAssets + 1,
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			input := builders.ContentItem()
@@ -61,7 +78,11 @@ func TestPublicationRejectsUnsupportedSavedRevisions(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			state := domain.ChangeContentItemStateInput{ID: item.ID, ActorID: input.CreatedBy, ExpectedRevisionID: item.CurrentRevisionID}
+			state := domain.ChangeContentItemStateInput{
+				ID:                 item.ID,
+				ActorID:            input.CreatedBy,
+				ExpectedRevisionID: item.CurrentRevisionID,
+			}
 			if _, err = store.ChangeState(ctx, state, domain.ContentStatusPublished); !validator.IsValidationError(err) {
 				t.Errorf("publish error = %v, want validation error", err)
 			}

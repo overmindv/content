@@ -51,7 +51,9 @@ func TestLegacyListCompatibility(t *testing.T) {
 						t.Fatal("legacy item differs from Get:", err)
 					}
 				}
-				response := &contentpb.ListContentItemsResponse{Items: mapper.ToProtoList(items)}
+				response := &contentpb.ListContentItemsResponse{
+					Items: mapper.ToProtoList(items),
+				}
 				if proto.Size(response) > service.LegacyContentListMaxBytes {
 					t.Error("protobuf exceeded budget")
 				}
@@ -68,16 +70,51 @@ func TestLegacyListLimitsBeforePayload(t *testing.T) {
 		topics int
 		sql    string
 	}{
-		{name: "count", count: 101},
-		{name: "source", count: 1, sql: legacyOversizedSourceSQL},
-		{name: "description", count: 1, sql: "UPDATE content_items SET description=repeat('x',3*1024*1024)"},
-		{name: "title", count: 1, sql: "UPDATE content_items SET title=repeat('x',3*1024*1024)"},
-		{name: "slug", count: 100, sql: `WITH changed AS (UPDATE content_revisions SET source=repeat('x',12000))
-			UPDATE content_items SET slug=id::text||repeat('x',10000)`},
-		{name: "source_hash", count: 1, sql: legacyOversizedHashSQL},
-		{name: "message", count: 1, sql: legacyOversizedMessageSQL},
-		{name: "outcome", count: 1, sql: "UPDATE content_items SET learning_outcomes=ARRAY[repeat('x',3*1024*1024)]"},
-		{name: "topics", count: 1, topics: 65537},
+		{
+			name:  "count",
+			count: 101,
+		},
+		{
+			name:  "source",
+			count: 1,
+			sql:   legacyOversizedSourceSQL,
+		},
+		{
+			name:  "description",
+			count: 1,
+			sql:   "UPDATE content_items SET description=repeat('x',3*1024*1024)",
+		},
+		{
+			name:  "title",
+			count: 1,
+			sql:   "UPDATE content_items SET title=repeat('x',3*1024*1024)",
+		},
+		{
+			name:  "slug",
+			count: 100,
+			sql: `WITH changed AS (UPDATE content_revisions SET source=repeat('x',12000))
+			UPDATE content_items SET slug=id::text||repeat('x',10000)`,
+		},
+		{
+			name:  "source_hash",
+			count: 1,
+			sql:   legacyOversizedHashSQL,
+		},
+		{
+			name:  "message",
+			count: 1,
+			sql:   legacyOversizedMessageSQL,
+		},
+		{
+			name:  "outcome",
+			count: 1,
+			sql:   "UPDATE content_items SET learning_outcomes=ARRAY[repeat('x',3*1024*1024)]",
+		},
+		{
+			name:   "topics",
+			count:  1,
+			topics: 65537,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -116,13 +153,34 @@ func TestLegacyListRelationsBudget(t *testing.T) {
 		sql     string
 		queries int64
 	}{
-		{name: "tag_name", sql: "UPDATE tags SET name=repeat('x',3*1024*1024)", queries: 2},
-		{name: "tag_slug", count: 100, sql: "UPDATE tags SET slug=id::text||repeat('x',10000)", queries: 2},
-		{name: "asset_title", sql: "UPDATE content_assets SET title=repeat('x',3*1024*1024)", queries: 3},
-		{name: "tag_remaining", sql: `WITH changed AS (UPDATE content_revisions SET source=repeat('x',1900*1024))
-			UPDATE tags SET name=repeat('x',100*1024)`, queries: 2},
-		{name: "asset_remaining", sql: `WITH changed AS (UPDATE content_revisions SET source=repeat('x',1900*1024))
-			UPDATE content_assets SET title=repeat('x',100*1024)`, queries: 3},
+		{
+			name:    "tag_name",
+			sql:     "UPDATE tags SET name=repeat('x',3*1024*1024)",
+			queries: 2,
+		},
+		{
+			name:    "tag_slug",
+			count:   100,
+			sql:     "UPDATE tags SET slug=id::text||repeat('x',10000)",
+			queries: 2,
+		},
+		{
+			name:    "asset_title",
+			sql:     "UPDATE content_assets SET title=repeat('x',3*1024*1024)",
+			queries: 3,
+		},
+		{
+			name: "tag_remaining",
+			sql: `WITH changed AS (UPDATE content_revisions SET source=repeat('x',1900*1024))
+			UPDATE tags SET name=repeat('x',100*1024)`,
+			queries: 2,
+		},
+		{
+			name: "asset_remaining",
+			sql: `WITH changed AS (UPDATE content_revisions SET source=repeat('x',1900*1024))
+			UPDATE content_assets SET title=repeat('x',100*1024)`,
+			queries: 3,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -188,7 +246,9 @@ func TestLegacyListExactBudget(t *testing.T) {
 		}
 		items, err := store.List(t.Context(), author)
 		if excess == 0 {
-			if err != nil || len(items) != 1 || proto.Size(&contentpb.ListContentItemsResponse{Items: mapper.ToProtoList(items)}) > service.LegacyContentListMaxBytes {
+			if err != nil || len(items) != 1 || proto.Size(&contentpb.ListContentItemsResponse{
+				Items: mapper.ToProtoList(items),
+			}) > service.LegacyContentListMaxBytes {
 				t.Fatal("exact budget should fit:", err)
 			}
 		} else if !errors.Is(err, service.ErrLegacyContentListLimit) || items != nil {

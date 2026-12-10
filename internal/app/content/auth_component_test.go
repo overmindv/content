@@ -56,8 +56,13 @@ func TestGRPCDraftOwnershipWithPostgres(t *testing.T) {
 	))
 	slug := "draft-" + uuid.NewString()
 	created, err := client.CreateContentItem(author, &contentpb.CreateContentItemRequest{
-		Type: "article", Status: "draft", Title: "Original draft", Slug: slug,
-		Format: "markdown", Source: "# Private draft", CreatedBy: testOtherActor,
+		Type:      "article",
+		Status:    "draft",
+		Title:     "Original draft",
+		Slug:      slug,
+		Format:    "markdown",
+		Source:    "# Private draft",
+		CreatedBy: testOtherActor,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -66,14 +71,20 @@ func TestGRPCDraftOwnershipWithPostgres(t *testing.T) {
 	if item.GetCreatedBy() != testActor || item.GetId() == "" {
 		t.Fatal("draft must belong to the verified actor")
 	}
-	get := &contentpb.GetContentItemRequest{Id: item.GetId()}
+	get := &contentpb.GetContentItemRequest{
+		Id: item.GetId(),
+	}
 
 	_, err = client.GetContentItem(other, get)
 	if got := status.Code(err); got != codes.NotFound {
 		t.Errorf("GetContentItem as another user = %v, want NotFound", got)
 	}
 	_, err = client.UpdateContentItem(other, &contentpb.UpdateContentItemRequest{
-		Id: item.GetId(), Type: "article", Status: "draft", Title: "Spoofed draft", Slug: slug,
+		Id:        item.GetId(),
+		Type:      "article",
+		Status:    "draft",
+		Title:     "Spoofed draft",
+		Slug:      slug,
 		UpdatedBy: testActor,
 	})
 	if got := status.Code(err); got != codes.NotFound {

@@ -42,7 +42,9 @@ func TestReviewAssignmentsUseLiveUsersAndStoredScores(t *testing.T) {
 	store := postgres.NewContentItemStore(pool, postgres.WithReviewCheckScheduling(), postgres.WithEditorialScores())
 	input := builders.ContentItem()
 	input.CreatedBy, input.Slug = owner.ID, "live-review-"+uuid.NewString()
-	input.Learning = &domain.LearningMetadata{TopicIDs: []string{topic}}
+	input.Learning = &domain.LearningMetadata{
+		TopicIDs: []string{topic},
+	}
 	item, err := store.Create(ctx, input)
 	if err != nil {
 		t.Fatal(err)
@@ -54,7 +56,11 @@ func TestReviewAssignmentsUseLiveUsersAndStoredScores(t *testing.T) {
 			t.Error("clean up owned material", cleanupErr)
 		}
 	})
-	if _, publishErr := store.ChangeState(ctx, domain.ChangeContentItemStateInput{ID: item.ID, ExpectedRevisionID: item.CurrentRevisionID, ActorID: owner.ID}, domain.ContentStatusPublished); publishErr != nil {
+	if _, publishErr := store.ChangeState(ctx, domain.ChangeContentItemStateInput{
+		ID:                 item.ID,
+		ExpectedRevisionID: item.CurrentRevisionID,
+		ActorID:            owner.ID,
+	}, domain.ContentStatusPublished); publishErr != nil {
 		t.Fatal(publishErr)
 	}
 	ids := make([]string, len(reviewers))
@@ -63,24 +69,50 @@ func TestReviewAssignmentsUseLiveUsersAndStoredScores(t *testing.T) {
 	}
 	slices.Sort(ids)
 	high := ids[len(ids)-1]
-	warmup, err := store.OpenChangeProposal(ctx, domain.OpenChangeProposalInput{ContentItemID: item.ID, BaseRevisionID: item.CurrentRevisionID, AuthorID: author.ID, Source: "# Previously accepted contribution"})
+	warmup, err := store.OpenChangeProposal(ctx, domain.OpenChangeProposalInput{
+		ContentItemID:  item.ID,
+		BaseRevisionID: item.CurrentRevisionID,
+		AuthorID:       author.ID,
+		Source:         "# Previously accepted contribution",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if assignErr := store.AssignReviewers(ctx, domain.ReviewAssignmentRequest{ProposalID: warmup.ID, RevisionID: warmup.Head.ID, TopicID: topic, RankedCandidateIDs: []string{owner.ID, high}}); assignErr != nil {
+	if assignErr := store.AssignReviewers(ctx, domain.ReviewAssignmentRequest{
+		ProposalID:         warmup.ID,
+		RevisionID:         warmup.Head.ID,
+		TopicID:            topic,
+		RankedCandidateIDs: []string{owner.ID, high},
+	}); assignErr != nil {
 		t.Fatal(assignErr)
 	}
 	for _, reviewer := range []string{owner.ID, high} {
-		if _, decisionErr := store.SubmitReviewDecision(ctx, domain.SubmitReviewDecisionInput{ReviewRevisionRef: domain.ReviewRevisionRef{ReviewActor: domain.ReviewActor{ProposalID: warmup.ID, ActorID: reviewer}, RevisionID: warmup.Head.ID}, Decision: domain.ReviewApprove}); decisionErr != nil {
+		if _, decisionErr := store.SubmitReviewDecision(ctx, domain.SubmitReviewDecisionInput{
+			ReviewRevisionRef: domain.ReviewRevisionRef{
+				ReviewActor: domain.ReviewActor{
+					ProposalID: warmup.ID,
+					ActorID:    reviewer,
+				},
+				RevisionID: warmup.Head.ID,
+			},
+			Decision: domain.ReviewApprove,
+		}); decisionErr != nil {
 			t.Fatal(decisionErr)
 		}
 	}
-	accepted, err := store.MergeChangeProposal(ctx, domain.MergeChangeProposalInput{ProposalID: warmup.ID, ExpectedHeadID: warmup.Head.ID, ActorID: owner.ID})
+	accepted, err := store.MergeChangeProposal(ctx, domain.MergeChangeProposalInput{
+		ProposalID:     warmup.ID,
+		ExpectedHeadID: warmup.Head.ID,
+		ActorID:        owner.ID,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	proposal, err := store.OpenChangeProposal(ctx, domain.OpenChangeProposalInput{
-		ContentItemID: item.ID, BaseRevisionID: accepted.PublishedRevisionID, AuthorID: author.ID, Source: "# Live source reviewed change",
+		ContentItemID:  item.ID,
+		BaseRevisionID: accepted.PublishedRevisionID,
+		AuthorID:       author.ID,
+		Source:         "# Live source reviewed change",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -120,7 +152,12 @@ func TestReviewAssignmentsUseLiveUsersAndStoredScores(t *testing.T) {
 	}
 	status := func() domain.ReviewRevisionStatus {
 		t.Helper()
-		state, statusErr := store.GetReviewRevisionStatus(ctx, domain.ReviewRevisionRef{ReviewActor: domain.ReviewActor{ProposalID: proposal.ID, ActorID: author.ID}})
+		state, statusErr := store.GetReviewRevisionStatus(ctx, domain.ReviewRevisionRef{
+			ReviewActor: domain.ReviewActor{
+				ProposalID: proposal.ID,
+				ActorID:    author.ID,
+			},
+		})
 		if statusErr != nil {
 			t.Fatal(statusErr)
 		}
@@ -133,9 +170,17 @@ func TestReviewAssignmentsUseLiveUsersAndStoredScores(t *testing.T) {
 		return state
 	}
 	vote := func(reviewer string, decision domain.ReviewDecisionKind) error {
-		_, voteErr := store.SubmitReviewDecision(ctx, domain.SubmitReviewDecisionInput{ReviewRevisionRef: domain.ReviewRevisionRef{
-			ReviewActor: domain.ReviewActor{ProposalID: proposal.ID, ActorID: reviewer}, RevisionID: proposal.Head.ID,
-		}, Decision: decision, Reason: "Reviewed"})
+		_, voteErr := store.SubmitReviewDecision(ctx, domain.SubmitReviewDecisionInput{
+			ReviewRevisionRef: domain.ReviewRevisionRef{
+				ReviewActor: domain.ReviewActor{
+					ProposalID: proposal.ID,
+					ActorID:    reviewer,
+				},
+				RevisionID: proposal.Head.ID,
+			},
+			Decision: decision,
+			Reason:   "Reviewed",
+		})
 
 		return voteErr
 	}
@@ -188,7 +233,10 @@ func TestReviewAssignmentsUseLiveUsersAndStoredScores(t *testing.T) {
 		t.Fatal("revoked reviewer could vote", voteErr)
 	}
 	proposal, err = store.AppendChangeProposalRevision(ctx, domain.AppendChangeProposalRevisionInput{
-		ProposalID: proposal.ID, ExpectedHeadID: proposal.Head.ID, AuthorID: author.ID, Source: "# New revision with unavailable score source",
+		ProposalID:     proposal.ID,
+		ExpectedHeadID: proposal.Head.ID,
+		AuthorID:       author.ID,
+		Source:         "# New revision with unavailable score source",
 	})
 	if err != nil {
 		t.Fatal(err)

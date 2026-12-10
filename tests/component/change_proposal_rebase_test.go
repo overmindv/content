@@ -37,23 +37,38 @@ func TestRebaseChangeProposal(t *testing.T) {
 			t.Error("could not clean up fixture bindings", cleanupErr)
 		}
 	})
-	publish := domain.ChangeContentItemStateInput{ID: item.ID, ExpectedRevisionID: item.CurrentRevisionID, ActorID: created.CreatedBy}
+	publish := domain.ChangeContentItemStateInput{
+		ID:                 item.ID,
+		ExpectedRevisionID: item.CurrentRevisionID,
+		ActorID:            created.CreatedBy,
+	}
 	if _, publishErr := store.ChangeState(ctx, publish, domain.ContentStatusPublished); publishErr != nil {
 		t.Fatal(publishErr)
 	}
 	base := item.CurrentRevisionID
 	author, attachment := uuid.NewString(), uuid.NewString()
 	proposal, err := store.OpenChangeProposal(ctx, domain.OpenChangeProposalInput{
-		ContentItemID: item.ID, BaseRevisionID: base, AuthorID: author, Source: "# Suggested wording",
-		Attachments: &domain.AttachmentSet{Assets: []domain.CreateContentAssetInput{{AssetID: attachment, Kind: "image"}}},
+		ContentItemID:  item.ID,
+		BaseRevisionID: base,
+		AuthorID:       author,
+		Source:         "# Suggested wording",
+		Attachments: &domain.AttachmentSet{
+			Assets: []domain.CreateContentAssetInput{{
+				AssetID: attachment,
+				Kind:    "image",
+			}},
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	const newSource = "# New published basis"
 	revisionInput := domain.CreateContentRevisionInput{
-		ContentItemID: item.ID, ExpectedRevisionID: base, Source: newSource,
-		Format: domain.ContentFormatMarkdown, CreatedBy: created.CreatedBy,
+		ContentItemID:      item.ID,
+		ExpectedRevisionID: base,
+		Source:             newSource,
+		Format:             domain.ContentFormatMarkdown,
+		CreatedBy:          created.CreatedBy,
 	}
 	revision, err := store.CreateRevision(ctx, revisionInput)
 	if err != nil {
@@ -61,7 +76,10 @@ func TestRebaseChangeProposal(t *testing.T) {
 	}
 	rebase := domain.RebaseChangeProposalInput{
 		AppendChangeProposalRevisionInput: domain.AppendChangeProposalRevisionInput{
-			ProposalID: proposal.ID, ExpectedHeadID: proposal.Head.ID, AuthorID: author, Source: "# Reworked suggestion",
+			ProposalID:     proposal.ID,
+			ExpectedHeadID: proposal.Head.ID,
+			AuthorID:       author,
+			Source:         "# Reworked suggestion",
 		},
 		BaseRevisionID: revision.ID,
 	}
@@ -104,7 +122,11 @@ func TestRebaseChangeProposal(t *testing.T) {
 	entryIDs := []string{appended.Head.ID, rebased.Head.ID, proposal.Head.ID}
 	bases := []string{revision.ID, revision.ID, base}
 	sources := []string{newSource, newSource, created.Source}
-	proposalHistory := domain.ChangeProposalHistoryInput{ProposalID: proposal.ID, ActorID: author, PageSize: 1}
+	proposalHistory := domain.ChangeProposalHistoryInput{
+		ProposalID: proposal.ID,
+		ActorID:    author,
+		PageSize:   1,
+	}
 	for i, id := range entryIDs {
 		page, pageErr := store.ListChangeProposalHistory(ctx, proposalHistory)
 		if pageErr != nil || len(page.Entries) != 1 || page.Entries[0].ID != id || page.Entries[0].BaseRevisionID != bases[i] {
@@ -112,7 +134,9 @@ func TestRebaseChangeProposal(t *testing.T) {
 		}
 		proposalHistory.BeforeOrdinal = page.NextBeforeOrdinal
 		diff, diffErr := store.GetChangeProposalDiffSources(ctx, domain.ChangeProposalDiffInput{
-			ProposalID: proposal.ID, ActorID: author, RevisionID: id,
+			ProposalID: proposal.ID,
+			ActorID:    author,
+			RevisionID: id,
 		})
 		if diffErr != nil || diff.BaseRevisionID != bases[i] || diff.BaseSource != sources[i] {
 			t.Fatal("diff used the wrong historical basis", diffErr)

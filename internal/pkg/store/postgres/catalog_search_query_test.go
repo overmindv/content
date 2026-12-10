@@ -21,7 +21,10 @@ func TestCatalogTrigramEligibility(t *testing.T) {
 			if got := hasCatalogTrigram(tc.search); got != tc.want {
 				t.Errorf("eligibility for %q = %v, want %v", tc.search, got, tc.want)
 			}
-			query, args := catalogQuery(domain.CatalogFilter{Search: tc.search, PageSize: 20}, nil)
+			query, args := catalogQuery(domain.CatalogFilter{
+				Search:   tc.search,
+				PageSize: 20,
+			}, nil)
 			if got := strings.Contains(query, "i.title != ''"); got != tc.want {
 				t.Errorf("partial index predicate for %q = %v", tc.search, got)
 			}

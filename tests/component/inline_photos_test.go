@@ -33,13 +33,19 @@ func TestInlinePhotoDraftSnapshot(t *testing.T) {
 	input := builders.ContentItem()
 	input.CreatedBy, input.Slug = uuid.NewString(), uuid.NewString()
 	foreign, photo := uuid.NewString(), uuid.NewString()
-	input.Assets = []domain.CreateContentAssetInput{{AssetID: foreign, Kind: domain.AssetKindImage}}
+	input.Assets = []domain.CreateContentAssetInput{{
+		AssetID: foreign,
+		Kind:    domain.AssetKindImage,
+	}}
 	if _, err = store.Create(ctx, input); err != nil {
 		t.Fatal(err)
 	}
 	input.Slug = uuid.NewString()
 	input.Source = gallerySource(foreign)
-	input.Assets[0] = domain.CreateContentAssetInput{AssetID: photo, Kind: domain.AssetKindImage}
+	input.Assets[0] = domain.CreateContentAssetInput{
+		AssetID: photo,
+		Kind:    domain.AssetKindImage,
+	}
 	if _, err = store.Create(ctx, input); !validator.IsValidationError(err) {
 		t.Error("accepted a photo from another material", err)
 	}
@@ -49,13 +55,20 @@ func TestInlinePhotoDraftSnapshot(t *testing.T) {
 		t.Fatal("cannot save a photo from the current snapshot", err)
 	}
 	draft := domain.CreateContentRevisionInput{
-		ContentItemID: item.ID, ExpectedRevisionID: item.CurrentRevisionID, CreatedBy: input.CreatedBy,
-		Format: input.Format, Source: input.Source, Attachments: &domain.AttachmentSet{},
+		ContentItemID:      item.ID,
+		ExpectedRevisionID: item.CurrentRevisionID,
+		CreatedBy:          input.CreatedBy,
+		Format:             input.Format,
+		Source:             input.Source,
+		Attachments:        &domain.AttachmentSet{},
 	}
 	if _, err = store.CreateRevision(ctx, draft); !validator.IsValidationError(err) {
 		t.Error("removed an image still referenced by the text", err)
 	}
-	draft.Attachments.Assets = []domain.CreateContentAssetInput{{AssetID: photo, Kind: domain.AssetKindPDF}}
+	draft.Attachments.Assets = []domain.CreateContentAssetInput{{
+		AssetID: photo,
+		Kind:    domain.AssetKindPDF,
+	}}
 	if _, err = store.CreateRevision(ctx, draft); !validator.IsValidationError(err) {
 		t.Error("accepted a PDF as an inline photo", err)
 	}
@@ -65,7 +78,11 @@ func TestInlinePhotoDraftSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal("cannot save a gallery that inherits attachments", err)
 	}
-	state := domain.ChangeContentItemStateInput{ID: item.ID, ExpectedRevisionID: revision.ID, ActorID: input.CreatedBy}
+	state := domain.ChangeContentItemStateInput{
+		ID:                 item.ID,
+		ExpectedRevisionID: revision.ID,
+		ActorID:            input.CreatedBy,
+	}
 	if _, err = pool.Exec(ctx, `UPDATE content_revisions SET source = $2 WHERE id = $1`, revision.ID, gallerySource(foreign)); err != nil {
 		t.Fatal(err)
 	}
@@ -92,12 +109,24 @@ func TestInlinePhotosAfterReview(t *testing.T) {
 	author, first, second := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	media, _, _ := mediaBindingFixture(t, ctx, map[string]string{first: author, second: author}, "")
 	source := gallerySource(second, first)
-	proposal := f.proposal(author, source, &domain.AttachmentSet{Assets: []domain.CreateContentAssetInput{
-		{AssetID: first, Kind: domain.AssetKindImage}, {AssetID: second, Kind: domain.AssetKindImage, Position: 1},
-	}})
+	proposal := f.proposal(author, source, &domain.AttachmentSet{
+		Assets: []domain.CreateContentAssetInput{
+			{
+				AssetID: first,
+				Kind:    domain.AssetKindImage,
+			}, {
+				AssetID:  second,
+				Kind:     domain.AssetKindImage,
+				Position: 1,
+			},
+		},
+	})
 	if _, err := f.store.AppendChangeProposalRevision(ctx, domain.AppendChangeProposalRevisionInput{
-		ProposalID: proposal.ID, ExpectedHeadID: proposal.Head.ID, AuthorID: author,
-		Source: source + "\nEdit.", Attachments: &domain.AttachmentSet{},
+		ProposalID:     proposal.ID,
+		ExpectedHeadID: proposal.Head.ID,
+		AuthorID:       author,
+		Source:         source + "\nEdit.",
+		Attachments:    &domain.AttachmentSet{},
 	}); !validator.IsValidationError(err) {
 		t.Error("accepted a proposal revision without its referenced photos", err)
 	}

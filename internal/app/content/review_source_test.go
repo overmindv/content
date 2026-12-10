@@ -71,9 +71,14 @@ func TestSeparateReviewCandidateSourceConfig(t *testing.T) {
 	t.Parallel()
 
 	const usersToken = "fixture-content-users-grants-token"
-	cfg := config.Config{ReviewCandidates: config.ReviewCandidatesConfig{
-		Users: config.ReviewEndpointConfig{URL: "https://users.example.test", Token: usersToken},
-	}}
+	cfg := config.Config{
+		ReviewCandidates: config.ReviewCandidatesConfig{
+			Users: config.ReviewEndpointConfig{
+				URL:   "https://users.example.test",
+				Token: usersToken,
+			},
+		},
+	}
 	topics, err := external.NewTopicClient("https://entities.example.test")
 	if err != nil {
 		t.Fatal(err)
@@ -82,7 +87,8 @@ func TestSeparateReviewCandidateSourceConfig(t *testing.T) {
 		t.Error("enabled separate sources without Ratings")
 	}
 	cfg.ReviewCandidates.Ratings = config.ReviewEndpointConfig{
-		URL: "https://ratings.example.test", Token: "fixture-content-ratings-read-token",
+		URL:   "https://ratings.example.test",
+		Token: "fixture-content-ratings-read-token",
 	}
 	if _, err = reviewCandidateSource(cfg, nil); err == nil {
 		t.Error("enabled separate sources without topic verification")

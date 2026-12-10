@@ -18,7 +18,12 @@ func TestUnifiedDiff(t *testing.T) {
 	t.Parallel()
 
 	const header = "--- base\n+++ revision\n"
-	for _, tt := range []struct{ name, base, target, want string }{
+	for _, tt := range []struct {
+		name   string
+		base   string
+		target string
+		want   string
+	}{
 		{"unicode", "Заголовок\nслово\n", "Заголовок\nфраза\n", header + "@@ -1,2 +1,2 @@\n Заголовок\n-слово\n+фраза\n"},
 		{"empty base", "", "first\n", header + "@@ -0,0 +1,1 @@\n+first\n"},
 		{"empty target", "first\n", "", header + "@@ -1,1 +0,0 @@\n-first\n"},
@@ -74,7 +79,9 @@ func TestProposalDiffAdmission(t *testing.T) {
 	for range cap(svc.diffSlots) {
 		svc.diffSlots <- struct{}{}
 	}
-	_, err := svc.Diff(context.Background(), domain.ChangeProposalDiffInput{ProposalID: "11111111-1111-4111-8111-111111111111"})
+	_, err := svc.Diff(context.Background(), domain.ChangeProposalDiffInput{
+		ProposalID: "11111111-1111-4111-8111-111111111111",
+	})
 	if !errors.Is(err, ErrProposalDiffBusy) {
 		t.Errorf("diff with all slots occupied returned %v", err)
 	}
@@ -85,7 +92,9 @@ func TestProposalDiffSourceTimeoutReleasesSlot(t *testing.T) {
 
 	store := mock.NewMockChangeProposalStore(gomock.NewController(t))
 	svc := NewChangeProposalService(store)
-	input := domain.ChangeProposalDiffInput{ProposalID: "11111111-1111-4111-8111-111111111111"}
+	input := domain.ChangeProposalDiffInput{
+		ProposalID: "11111111-1111-4111-8111-111111111111",
+	}
 	store.EXPECT().GetChangeProposalDiffSources(gomock.Any(), input).
 		DoAndReturn(func(ctx context.Context, _ domain.ChangeProposalDiffInput) (domain.ChangeProposalDiffSources, error) {
 			deadline, ok := ctx.Deadline()

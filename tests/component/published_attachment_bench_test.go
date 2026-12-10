@@ -12,7 +12,11 @@ import (
 
 func BenchmarkPublishedAttachmentMembership(b *testing.B) {
 	store, item := seedRevisionHistory(b, 1000, "# Published material\n"+strings.Repeat("paragraph ", 2000))
-	state := domain.ChangeContentItemStateInput{ID: item.ID, ActorID: item.CreatedBy, ExpectedRevisionID: item.CurrentRevisionID}
+	state := domain.ChangeContentItemStateInput{
+		ID:                 item.ID,
+		ActorID:            item.CreatedBy,
+		ExpectedRevisionID: item.CurrentRevisionID,
+	}
 	if _, err := store.ChangeState(b.Context(), state, domain.ContentStatusPublished); err != nil {
 		b.Fatal(err)
 	}
@@ -27,7 +31,10 @@ func BenchmarkPublishedAttachmentMembership(b *testing.B) {
 		FROM content_revisions r CROSS JOIN generate_series(1, 8) n WHERE r.content_item_id = $1`, item.ID); err != nil {
 		b.Fatal(err)
 	}
-	ref := domain.PublishedAttachmentRef{MaterialID: item.ID, RevisionID: item.CurrentRevisionID}
+	ref := domain.PublishedAttachmentRef{
+		MaterialID: item.ID,
+		RevisionID: item.CurrentRevisionID,
+	}
 	if err := pool.QueryRow(b.Context(), `
 		SELECT asset_id FROM content_assets WHERE content_item_id = $1 AND revision_id = $2 AND position = 8
 	`, ref.MaterialID, ref.RevisionID).Scan(&ref.FileID); err != nil {

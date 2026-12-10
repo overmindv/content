@@ -67,8 +67,13 @@ func TestRevisionMediaBindings(t *testing.T) {
 	}
 	input := builders.ContentItem()
 	input.CreatedBy, input.Slug = owner, input.Slug+"-"+uuid.NewString()
-	input.Learning = &domain.LearningMetadata{TopicIDs: []string{topic}}
-	input.Assets = []domain.CreateContentAssetInput{{AssetID: anotherFile, Kind: domain.AssetKindAttachment}}
+	input.Learning = &domain.LearningMetadata{
+		TopicIDs: []string{topic},
+	}
+	input.Assets = []domain.CreateContentAssetInput{{
+		AssetID: anotherFile,
+		Kind:    domain.AssetKindAttachment,
+	}}
 	if _, err = items.Create(ctx, input); !errors.Is(err, service.ErrAttachmentNotReady) {
 		t.Errorf("foreign attachment accepted: %v", err)
 	}
@@ -81,7 +86,11 @@ func TestRevisionMediaBindings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state := domain.ChangeContentItemStateInput{ID: item.ID, ExpectedRevisionID: item.CurrentRevisionID, ActorID: owner}
+	state := domain.ChangeContentItemStateInput{
+		ID:                 item.ID,
+		ExpectedRevisionID: item.CurrentRevisionID,
+		ActorID:            owner,
+	}
 	if _, err = items.Publish(ctx, state); !errors.Is(err, service.ErrAttachmentsPending) {
 		t.Errorf("published while attachment was pending: %v", err)
 	}
@@ -106,14 +115,20 @@ func TestRevisionMediaBindings(t *testing.T) {
 		t.Fatal(err)
 	}
 	p, err := proposals.Open(ctx, domain.OpenChangeProposalInput{
-		ContentItemID: item.ID, BaseRevisionID: item.CurrentRevisionID, AuthorID: contributor, Source: "# New material version",
+		ContentItemID:  item.ID,
+		BaseRevisionID: item.CurrentRevisionID,
+		AuthorID:       contributor,
+		Source:         "# New material version",
 	})
 	if err != nil || len(p.Head.Assets) != 1 || p.Head.Assets[0].AssetID != originalFile {
 		t.Fatal("proposal lost the base attachment", err)
 	}
 	deliver()
 	appended, err := proposals.Append(ctx, domain.AppendChangeProposalRevisionInput{
-		ProposalID: p.ID, ExpectedHeadID: p.Head.ID, AuthorID: contributor, Source: "# Keep the same file",
+		ProposalID:     p.ID,
+		ExpectedHeadID: p.Head.ID,
+		AuthorID:       contributor,
+		Source:         "# Keep the same file",
 	})
 	if err != nil || len(appended.Head.Assets) != 1 || appended.Head.Assets[0].AssetID != originalFile {
 		t.Fatal("proposal did not inherit head attachments", err)
@@ -123,8 +138,11 @@ func TestRevisionMediaBindings(t *testing.T) {
 		t.Errorf("expected one reference from the publication and two from the proposal, got %d", count)
 	}
 	draft, err := items.CreateRevision(ctx, domain.CreateContentRevisionInput{
-		ContentItemID: item.ID, CreatedBy: owner, ExpectedRevisionID: item.CurrentRevisionID, Source: "# Without files",
-		Attachments: &domain.AttachmentSet{},
+		ContentItemID:      item.ID,
+		CreatedBy:          owner,
+		ExpectedRevisionID: item.CurrentRevisionID,
+		Source:             "# Without files",
+		Attachments:        &domain.AttachmentSet{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -141,8 +159,16 @@ func TestRevisionMediaBindings(t *testing.T) {
 		t.Error("material owner could close another user's proposal", err)
 	}
 	abandoned, err := proposals.Append(ctx, domain.AppendChangeProposalRevisionInput{
-		ProposalID: p.ID, ExpectedHeadID: appended.Head.ID, AuthorID: contributor, Source: "# Abandoned revision",
-		Attachments: &domain.AttachmentSet{Assets: []domain.CreateContentAssetInput{{AssetID: anotherFile, Kind: domain.AssetKindAttachment}}},
+		ProposalID:     p.ID,
+		ExpectedHeadID: appended.Head.ID,
+		AuthorID:       contributor,
+		Source:         "# Abandoned revision",
+		Attachments: &domain.AttachmentSet{
+			Assets: []domain.CreateContentAssetInput{{
+				AssetID: anotherFile,
+				Kind:    domain.AssetKindAttachment,
+			}},
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -260,7 +286,11 @@ func mediaBindingFixture(t *testing.T, ctx context.Context, owners map[string]st
 				}
 			}
 			if revision != "" {
-				bindings[revision] = domain.MediaBinding{MaterialID: material, Version: body.Version, FileIDs: body.IDs}
+				bindings[revision] = domain.MediaBinding{
+					MaterialID: material,
+					Version:    body.Version,
+					FileIDs:    body.IDs,
+				}
 			}
 			w.WriteHeader(http.StatusNoContent)
 		})

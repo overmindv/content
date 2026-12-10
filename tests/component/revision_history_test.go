@@ -20,7 +20,11 @@ func TestRevisionHistoryUsesOwnerAndCursor(t *testing.T) {
 	ctx := t.Context()
 	store, material := seedRevisionHistory(t, 5, "# Private history")
 	items := service.NewContentItemService(store, nil)
-	input := domain.RevisionHistoryInput{ContentItemID: material.ID, ActorID: uuid.NewString(), PageSize: 2}
+	input := domain.RevisionHistoryInput{
+		ContentItemID: material.ID,
+		ActorID:       uuid.NewString(),
+		PageSize:      2,
+	}
 	if _, _, err := items.RevisionHistory(ctx, input); !errors.Is(err, service.ErrNotFound) {
 		t.Errorf("reader accessed unpublished history: %v", err)
 	}
@@ -51,7 +55,11 @@ func TestRevisionHistoryUsesOwnerAndCursor(t *testing.T) {
 
 func BenchmarkRevisionHistory(b *testing.B) {
 	store, material := seedRevisionHistory(b, 250, strings.Repeat("Revision contents.\n", 1024))
-	input := domain.RevisionHistoryInput{ContentItemID: material.ID, ActorID: material.CreatedBy, PageSize: 20}
+	input := domain.RevisionHistoryInput{
+		ContentItemID: material.ID,
+		ActorID:       material.CreatedBy,
+		PageSize:      20,
+	}
 	b.Run("legacy_limit", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {

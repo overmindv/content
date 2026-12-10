@@ -42,7 +42,9 @@ func testReviewCheckWorker(t *testing.T, separate bool) {
 	input := builders.ContentItem()
 	input.CreatedBy = owner
 	input.Slug += "-" + uuid.NewString()
-	input.Learning = &domain.LearningMetadata{TopicIDs: []string{topic}}
+	input.Learning = &domain.LearningMetadata{
+		TopicIDs: []string{topic},
+	}
 	item, err := store.Create(ctx, input)
 	if err != nil {
 		t.Fatal(err)
@@ -52,12 +54,19 @@ func testReviewCheckWorker(t *testing.T, separate bool) {
 			t.Error(cleanupErr)
 		}
 	}()
-	state := domain.ChangeContentItemStateInput{ID: item.ID, ExpectedRevisionID: item.CurrentRevisionID, ActorID: owner}
+	state := domain.ChangeContentItemStateInput{
+		ID:                 item.ID,
+		ExpectedRevisionID: item.CurrentRevisionID,
+		ActorID:            owner,
+	}
 	if _, err = store.ChangeState(ctx, state, domain.ContentStatusPublished); err != nil {
 		t.Fatal(err)
 	}
 	proposal, err := store.OpenChangeProposal(ctx, domain.OpenChangeProposalInput{
-		ContentItemID: item.ID, BaseRevisionID: item.CurrentRevisionID, AuthorID: author, Source: "# Changes",
+		ContentItemID:  item.ID,
+		BaseRevisionID: item.CurrentRevisionID,
+		AuthorID:       author,
+		Source:         "# Changes",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -112,16 +121,26 @@ func testReviewCheckWorker(t *testing.T, separate bool) {
 	vote := func(reviewer string, decision domain.ReviewDecisionKind) error {
 		_, voteErr := store.SubmitReviewDecision(ctx, domain.SubmitReviewDecisionInput{
 			ReviewRevisionRef: domain.ReviewRevisionRef{
-				ReviewActor: domain.ReviewActor{ProposalID: proposal.ID, ActorID: reviewer}, RevisionID: proposal.Head.ID,
+				ReviewActor: domain.ReviewActor{
+					ProposalID: proposal.ID,
+					ActorID:    reviewer,
+				},
+				RevisionID: proposal.Head.ID,
 			},
-			Decision: decision, Reason: "Reviewed",
+			Decision: decision,
+			Reason:   "Reviewed",
 		})
 
 		return voteErr
 	}
 	stateOf := func(want domain.ReviewOutcome, reason domain.ReviewWaitReason, slots int) {
 		t.Helper()
-		ref := domain.ReviewRevisionRef{ReviewActor: domain.ReviewActor{ProposalID: proposal.ID, ActorID: author}}
+		ref := domain.ReviewRevisionRef{
+			ReviewActor: domain.ReviewActor{
+				ProposalID: proposal.ID,
+				ActorID:    author,
+			},
+		}
 		status, statusErr := store.GetReviewRevisionStatus(ctx, ref)
 		if got, why := status.Outcome(); statusErr != nil || got != want || why != reason || len(status.Assignments) != slots {
 			t.Fatal("review:", status, "outcome:", got, "reason:", why, "error:", statusErr)
@@ -183,17 +202,29 @@ func testReviewCheckWorker(t *testing.T, separate bool) {
 	if err = vote(owner, domain.ReviewApprove); !errors.Is(err, service.ErrReviewNotAllowed) {
 		t.Errorf("expired eligibility accepted a vote: %v", err)
 	}
-	merge := domain.MergeChangeProposalInput{ProposalID: proposal.ID, ExpectedHeadID: proposal.Head.ID, ActorID: owner}
+	merge := domain.MergeChangeProposalInput{
+		ProposalID:     proposal.ID,
+		ExpectedHeadID: proposal.Head.ID,
+		ActorID:        owner,
+	}
 	if _, mergeErr := store.MergeChangeProposal(ctx, merge); !errors.Is(mergeErr, service.ErrReviewRequired) {
 		t.Error("expired approval did not block publication", mergeErr)
 	}
-	ref := domain.ReviewActor{ProposalID: proposal.ID, ActorID: peer}
-	if _, threadErr := store.CreateReviewThread(ctx, domain.CreateReviewThreadInput{ReviewActor: ref,
-		RevisionID: proposal.Head.ID, Body: "Expired reviewer"}); !errors.Is(threadErr, service.ErrProposalNotFound) {
+	ref := domain.ReviewActor{
+		ProposalID: proposal.ID,
+		ActorID:    peer,
+	}
+	if _, threadErr := store.CreateReviewThread(ctx, domain.CreateReviewThreadInput{
+		ReviewActor: ref,
+		RevisionID:  proposal.Head.ID,
+		Body:        "Expired reviewer",
+	}); !errors.Is(threadErr, service.ErrProposalNotFound) {
 		t.Error("expired reviewer could write a thread", threadErr)
 	}
-	if _, diffErr := store.GetChangeProposalDiffSources(ctx, domain.ChangeProposalDiffInput{ProposalID: proposal.ID,
-		ActorID: peer}); !errors.Is(diffErr, service.ErrProposalNotFound) {
+	if _, diffErr := store.GetChangeProposalDiffSources(ctx, domain.ChangeProposalDiffInput{
+		ProposalID: proposal.ID,
+		ActorID:    peer,
+	}); !errors.Is(diffErr, service.ErrProposalNotFound) {
 		t.Error("expired reviewer could read the diff", diffErr)
 	}
 	unavailable.Store(false)
@@ -212,7 +243,8 @@ func testReviewCheckWorker(t *testing.T, separate bool) {
 	makeDue(false)
 	check()
 	if err = store.ApplyReviewCheck(ctx, stale, domain.ReviewCandidates{
-		RankedIDs: []string{peer, third, owner}, EligibleIDs: []string{peer, third, owner},
+		RankedIDs:   []string{peer, third, owner},
+		EligibleIDs: []string{peer, third, owner},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +254,10 @@ func testReviewCheckWorker(t *testing.T, separate bool) {
 	}
 
 	newProposal, err := store.AppendChangeProposalRevision(ctx, domain.AppendChangeProposalRevisionInput{
-		ProposalID: proposal.ID, ExpectedHeadID: proposal.Head.ID, AuthorID: author, Source: "# New revision",
+		ProposalID:     proposal.ID,
+		ExpectedHeadID: proposal.Head.ID,
+		AuthorID:       author,
+		Source:         "# New revision",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -234,7 +269,10 @@ func testReviewCheckWorker(t *testing.T, separate bool) {
 		t.Fatal(err)
 	}
 	legacy, err := postgres.NewContentItemStore(pool).OpenChangeProposal(ctx, domain.OpenChangeProposalInput{
-		ContentItemID: item.ID, BaseRevisionID: item.CurrentRevisionID, AuthorID: author, Source: "# Older open proposal",
+		ContentItemID:  item.ID,
+		BaseRevisionID: item.CurrentRevisionID,
+		AuthorID:       author,
+		Source:         "# Older open proposal",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -275,7 +313,9 @@ func newSeparateReviewFixture(t *testing.T, topic, owner, peer, third string, re
 	mux.HandleFunc("GET "+grants, func(w http.ResponseWriter, _ *http.Request) {
 		ids := slices.DeleteFunc([]string{owner, peer, third}, func(id string) bool { return !allowed(id) })
 		slices.Sort(ids)
-		_ = json.NewEncoder(w).Encode(reviewIDs{UserIDs: ids})
+		_ = json.NewEncoder(w).Encode(reviewIDs{
+			UserIDs: ids,
+		})
 	})
 	mux.HandleFunc("POST "+grants+"/check", func(w http.ResponseWriter, r *http.Request) {
 		var body reviewIDs

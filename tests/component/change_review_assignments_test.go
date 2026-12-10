@@ -29,7 +29,9 @@ func TestReviewAssignmentsAndQuorum(t *testing.T) {
 	input := builders.ContentItem()
 	owner, author, second, third, replacement, topic := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	input.CreatedBy = owner
-	input.Learning = &domain.LearningMetadata{TopicIDs: []string{topic, uuid.NewString()}}
+	input.Learning = &domain.LearningMetadata{
+		TopicIDs: []string{topic, uuid.NewString()},
+	}
 	input.Slug += "-" + uuid.NewString()
 	item, err := store.Create(ctx, input)
 	if err != nil {
@@ -40,18 +42,31 @@ func TestReviewAssignmentsAndQuorum(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	state := domain.ChangeContentItemStateInput{ID: item.ID, ExpectedRevisionID: item.CurrentRevisionID, ActorID: owner}
+	state := domain.ChangeContentItemStateInput{
+		ID:                 item.ID,
+		ExpectedRevisionID: item.CurrentRevisionID,
+		ActorID:            owner,
+	}
 	if _, err = store.ChangeState(ctx, state, domain.ContentStatusPublished); err != nil {
 		t.Fatal(err)
 	}
-	open := domain.OpenChangeProposalInput{ContentItemID: item.ID, BaseRevisionID: item.CurrentRevisionID, AuthorID: author, Source: "# Changes"}
+	open := domain.OpenChangeProposalInput{
+		ContentItemID:  item.ID,
+		BaseRevisionID: item.CurrentRevisionID,
+		AuthorID:       author,
+		Source:         "# Changes",
+	}
 	proposal, err := store.OpenChangeProposal(ctx, open)
 	if err != nil {
 		t.Fatal(err)
 	}
 	refFor := func(actor string) domain.ReviewRevisionRef {
 		return domain.ReviewRevisionRef{
-			ReviewActor: domain.ReviewActor{ProposalID: proposal.ID, ActorID: actor}, RevisionID: proposal.Head.ID,
+			ReviewActor: domain.ReviewActor{
+				ProposalID: proposal.ID,
+				ActorID:    actor,
+			},
+			RevisionID: proposal.Head.ID,
 		}
 	}
 	checkStatus := func(outcome domain.ReviewOutcome, reason domain.ReviewWaitReason, reviewers ...string) domain.ReviewRevisionStatus {
@@ -70,12 +85,18 @@ func TestReviewAssignmentsAndQuorum(t *testing.T) {
 	vote := func(actor string, kind domain.ReviewDecisionKind) {
 		t.Helper()
 		if _, err := store.SubmitReviewDecision(ctx, domain.SubmitReviewDecisionInput{
-			ReviewRevisionRef: refFor(actor), Decision: kind, Reason: "Reviewed",
+			ReviewRevisionRef: refFor(actor),
+			Decision:          kind,
+			Reason:            "Reviewed",
 		}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	assign := domain.ReviewAssignmentRequest{ProposalID: proposal.ID, RevisionID: proposal.Head.ID, TopicID: topic}
+	assign := domain.ReviewAssignmentRequest{
+		ProposalID: proposal.ID,
+		RevisionID: proposal.Head.ID,
+		TopicID:    topic,
+	}
 	setCandidates := func(ids ...string) {
 		t.Helper()
 		assign.RankedCandidateIDs = ids
@@ -113,17 +134,26 @@ func TestReviewAssignmentsAndQuorum(t *testing.T) {
 	}
 	setCandidates(author, second, second, third, owner)
 	checkStatus(domain.ReviewPending, "", owner, second)
-	diff := domain.ChangeProposalDiffInput{ProposalID: proposal.ID, ActorID: second, RevisionID: proposal.Head.ID}
+	diff := domain.ChangeProposalDiffInput{
+		ProposalID: proposal.ID,
+		ActorID:    second,
+		RevisionID: proposal.Head.ID,
+	}
 	if _, err = store.GetChangeProposalDiffSources(ctx, diff); err != nil {
 		t.Errorf("assigned reviewer cannot read diff: %v", err)
 	}
 	thread, err := store.CreateReviewThread(ctx, domain.CreateReviewThreadInput{
-		ReviewActor: refFor(second).ReviewActor, RevisionID: proposal.Head.ID, Body: "Please clarify this",
+		ReviewActor: refFor(second).ReviewActor,
+		RevisionID:  proposal.Head.ID,
+		Body:        "Please clarify this",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	page := domain.ReviewPageInput{ReviewActor: refFor(second).ReviewActor, PageSize: 20}
+	page := domain.ReviewPageInput{
+		ReviewActor: refFor(second).ReviewActor,
+		PageSize:    20,
+	}
 	if result, err := store.ListReviewThreads(ctx, page); err != nil || len(result.Items) != 1 || result.Items[0].ID != thread.ID {
 		t.Errorf("assigned reviewer cannot read discussion: %+v, %v", result, err)
 	}
@@ -151,7 +181,8 @@ func TestReviewAssignmentsAndQuorum(t *testing.T) {
 		t.Errorf("revoked reviewer can read discussion: %v", err)
 	}
 	if _, err = store.SubmitReviewDecision(ctx, domain.SubmitReviewDecisionInput{
-		ReviewRevisionRef: refFor(second), Decision: domain.ReviewApprove,
+		ReviewRevisionRef: refFor(second),
+		Decision:          domain.ReviewApprove,
 	}); !errors.Is(err, service.ErrProposalNotFound) {
 		t.Errorf("revoked reviewer can vote: %v", err)
 	}
@@ -172,7 +203,8 @@ func TestReviewAssignmentsAndQuorum(t *testing.T) {
 	}
 	checkStatus(domain.ReviewWaitingCandidates, domain.ReviewNeedsInitialReviewers, replacement)
 	if _, err = store.SubmitReviewDecision(ctx, domain.SubmitReviewDecisionInput{
-		ReviewRevisionRef: refFor(owner), Decision: domain.ReviewApprove,
+		ReviewRevisionRef: refFor(owner),
+		Decision:          domain.ReviewApprove,
 	}); !errors.Is(err, service.ErrReviewNotAllowed) {
 		t.Errorf("revoked owner can vote: %v", err)
 	}

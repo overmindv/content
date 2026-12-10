@@ -20,7 +20,10 @@ func TestEditorialActivityUsesOnlyAcceptedRevision(t *testing.T) {
 	start := f.proposal(uuid.NewString(), "# Old review revision", nil)
 	previousReviewer := f.approve(start)
 	p, err := f.store.AppendChangeProposalRevision(t.Context(), domain.AppendChangeProposalRevisionInput{
-		ProposalID: start.ID, ExpectedHeadID: start.Head.ID, AuthorID: start.AuthorID, Source: "# Revised text",
+		ProposalID:     start.ID,
+		ExpectedHeadID: start.Head.ID,
+		AuthorID:       start.AuthorID,
+		Source:         "# Revised text",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -29,7 +32,10 @@ func TestEditorialActivityUsesOnlyAcceptedRevision(t *testing.T) {
 	assign := func(candidates ...string) {
 		t.Helper()
 		if err := f.store.AssignReviewers(t.Context(), domain.ReviewAssignmentRequest{
-			ProposalID: p.ID, RevisionID: p.Head.ID, TopicID: f.topic, RankedCandidateIDs: candidates,
+			ProposalID:         p.ID,
+			RevisionID:         p.Head.ID,
+			TopicID:            f.topic,
+			RankedCandidateIDs: candidates,
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -38,9 +44,14 @@ func TestEditorialActivityUsesOnlyAcceptedRevision(t *testing.T) {
 		t.Helper()
 		if _, err := f.store.SubmitReviewDecision(t.Context(), domain.SubmitReviewDecisionInput{
 			ReviewRevisionRef: domain.ReviewRevisionRef{
-				ReviewActor: domain.ReviewActor{ProposalID: p.ID, ActorID: id}, RevisionID: p.Head.ID,
+				ReviewActor: domain.ReviewActor{
+					ProposalID: p.ID,
+					ActorID:    id,
+				},
+				RevisionID: p.Head.ID,
 			},
-			Decision: decision, Reason: "private-review-reason",
+			Decision: decision,
+			Reason:   "private-review-reason",
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -145,7 +156,11 @@ func TestEditorialOutboxFailureRollsBackMerge(t *testing.T) {
 	f.approve(p)
 	broken := postgres.NewContentItemStore(f.pool, postgres.WithMaterialActivity(mergeMaterialTopic, ""),
 		postgres.WithEditorialActivity("not-a-topic\x00"))
-	input := domain.MergeChangeProposalInput{ProposalID: p.ID, ExpectedHeadID: p.Head.ID, ActorID: f.owner}
+	input := domain.MergeChangeProposalInput{
+		ProposalID:     p.ID,
+		ExpectedHeadID: p.Head.ID,
+		ActorID:        f.owner,
+	}
 	if _, err := broken.MergeChangeProposal(t.Context(), input); err == nil {
 		t.Fatal("accepted a merge that could not write its editorial events")
 	}
@@ -173,7 +188,10 @@ func countEditorial(t *testing.T, f mergeFixture, topic string) int {
 }
 
 func BenchmarkMergeEditorialActivity(b *testing.B) {
-	for _, tc := range []struct{ name, topic string }{
+	for _, tc := range []struct {
+		name  string
+		topic string
+	}{
 		{"disabled", ""},
 		{"enabled", "benchmark-" + uuid.NewString()},
 	} {

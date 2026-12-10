@@ -36,12 +36,19 @@ func TestChangeProposalLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	open := domain.OpenChangeProposalInput{
-		ContentItemID: item.ID, BaseRevisionID: item.CurrentRevisionID, AuthorID: author, Source: "# Proposed material",
+		ContentItemID:  item.ID,
+		BaseRevisionID: item.CurrentRevisionID,
+		AuthorID:       author,
+		Source:         "# Proposed material",
 	}
 	if _, err = store.OpenChangeProposal(ctx, open); !errors.Is(err, service.ErrNotFound) {
 		t.Errorf("open on unpublished material: %v", err)
 	}
-	state := domain.ChangeContentItemStateInput{ID: item.ID, ExpectedRevisionID: item.CurrentRevisionID, ActorID: owner}
+	state := domain.ChangeContentItemStateInput{
+		ID:                 item.ID,
+		ExpectedRevisionID: item.CurrentRevisionID,
+		ActorID:            owner,
+	}
 	if _, err = store.ChangeState(ctx, state, domain.ContentStatusPublished); err != nil {
 		t.Fatal(err)
 	}
@@ -51,8 +58,11 @@ func TestChangeProposalLifecycle(t *testing.T) {
 		t.Error("opened a proposal without changes", err)
 	}
 	storeDraft, err := store.CreateRevision(ctx, domain.CreateContentRevisionInput{
-		ContentItemID: item.ID, ExpectedRevisionID: item.CurrentRevisionID,
-		Source: "# Unpublished author's draft", Format: domain.ContentFormatMarkdown, CreatedBy: owner,
+		ContentItemID:      item.ID,
+		ExpectedRevisionID: item.CurrentRevisionID,
+		Source:             "# Unpublished author's draft",
+		Format:             domain.ContentFormatMarkdown,
+		CreatedBy:          owner,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -78,7 +88,10 @@ func TestChangeProposalLifecycle(t *testing.T) {
 		}
 	}
 	appendRevision := domain.AppendChangeProposalRevisionInput{
-		ProposalID: proposal.ID, ExpectedHeadID: proposal.Head.ID, AuthorID: owner, Source: "# Updated proposal",
+		ProposalID:     proposal.ID,
+		ExpectedHeadID: proposal.Head.ID,
+		AuthorID:       owner,
+		Source:         "# Updated proposal",
 	}
 	if _, err = store.AppendChangeProposalRevision(ctx, appendRevision); !errors.Is(err, service.ErrProposalNotFound) {
 		t.Errorf("append as material owner: %v", err)
@@ -111,7 +124,11 @@ func TestChangeProposalLifecycle(t *testing.T) {
 		t.Errorf("proposal revision count = %d, want 2: %v", count, err)
 	}
 	t.Run("history and diff", func(t *testing.T) {
-		readerInput := domain.ChangeProposalHistoryInput{ProposalID: proposal.ID, ActorID: owner, PageSize: 1}
+		readerInput := domain.ChangeProposalHistoryInput{
+			ProposalID: proposal.ID,
+			ActorID:    owner,
+			PageSize:   1,
+		}
 		first, err := store.ListChangeProposalHistory(ctx, readerInput)
 		if err != nil || len(first.Entries) != 1 || first.NextBeforeOrdinal != 2 {
 			t.Fatalf("first history page: %+v, %v", first, err)
@@ -136,7 +153,10 @@ func TestChangeProposalLifecycle(t *testing.T) {
 			t.Errorf("history as unrelated reader: %v", err)
 		}
 
-		diffInput := domain.ChangeProposalDiffInput{ProposalID: proposal.ID, ActorID: author}
+		diffInput := domain.ChangeProposalDiffInput{
+			ProposalID: proposal.ID,
+			ActorID:    author,
+		}
 		sources, err := store.GetChangeProposalDiffSources(ctx, diffInput)
 		if err != nil || sources.RevisionID != updated.Head.ID || sources.BaseSource != input.Source || sources.Source != updated.Head.Source {
 			t.Errorf("diff against current head used the wrong sources: %v", err)
@@ -218,7 +238,10 @@ func raceProposalOperation(t *testing.T, rejected error, op func(int) (domain.Ch
 		go func() {
 			<-start
 			p, err := op(i)
-			results <- result{proposal: p, err: err}
+			results <- result{
+				proposal: p,
+				err:      err,
+			}
 		}()
 	}
 	close(start)

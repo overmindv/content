@@ -51,8 +51,11 @@ func TestContentCatalog(t *testing.T) {
 		input := builders.ContentItem()
 		input.CreatedBy = actor
 		input.Slug += "-" + uuid.NewString()
-		input.Learning = &domain.LearningMetadata{TopicIDs: []string{strings.ToUpper(topicID), topicID}, EstimatedMinutes: 25,
-			LearningOutcomes: []string{" Explain usage "}}
+		input.Learning = &domain.LearningMetadata{
+			TopicIDs:         []string{strings.ToUpper(topicID), topicID},
+			EstimatedMinutes: 25,
+			LearningOutcomes: []string{" Explain usage "},
+		}
 		item, err := svc.Create(ctx, input)
 		if err != nil {
 			t.Fatal(err)
@@ -65,7 +68,9 @@ func TestContentCatalog(t *testing.T) {
 	}
 	invalid := builders.ContentItem()
 	invalid.CreatedBy, invalid.Slug = owner, "unknown-topic-"+uuid.NewString()
-	invalid.Learning = &domain.LearningMetadata{TopicIDs: []string{uuid.NewString()}}
+	invalid.Learning = &domain.LearningMetadata{
+		TopicIDs: []string{uuid.NewString()},
+	}
 	if _, err = svc.Create(ctx, invalid); !errors.Is(err, service.ErrInactiveTopic) {
 		t.Errorf("create with unknown topic: %v", err)
 	}
@@ -78,10 +83,19 @@ func TestContentCatalog(t *testing.T) {
 			}
 		}
 	}()
-	meta := domain.UpdateContentItemInput{ID: draft.ID, Type: draft.Type, Status: draft.Status, Title: draft.Title, Slug: draft.Slug, UpdatedBy: owner}
+	meta := domain.UpdateContentItemInput{
+		ID:        draft.ID,
+		Type:      draft.Type,
+		Status:    draft.Status,
+		Title:     draft.Title,
+		Slug:      draft.Slug,
+		UpdatedBy: owner,
+	}
 	foreign := meta
 	foreign.UpdatedBy = reader
-	foreign.Learning = &domain.LearningMetadata{TopicIDs: []string{otherTopic}}
+	foreign.Learning = &domain.LearningMetadata{
+		TopicIDs: []string{otherTopic},
+	}
 	if _, err = svc.Update(ctx, foreign); !errors.Is(err, service.ErrNotFound) {
 		t.Errorf("update of another author's learning metadata = %v, want NotFound", err)
 	}
@@ -100,12 +114,19 @@ func TestContentCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, item := range items[:3] {
-		if _, err = svc.Publish(ctx, domain.ChangeContentItemStateInput{ID: item.ID, ExpectedRevisionID: item.CurrentRevisionID, ActorID: item.CreatedBy}); err != nil {
+		if _, err = svc.Publish(ctx, domain.ChangeContentItemStateInput{
+			ID:                 item.ID,
+			ExpectedRevisionID: item.CurrentRevisionID,
+			ActorID:            item.CreatedBy,
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if _, err = svc.CreateRevision(ctx, domain.CreateContentRevisionInput{
-		ContentItemID: first.ID, ExpectedRevisionID: first.CurrentRevisionID, CreatedBy: owner, Source: "# Private new revision",
+		ContentItemID:      first.ID,
+		ExpectedRevisionID: first.CurrentRevisionID,
+		CreatedBy:          owner,
+		Source:             "# Private new revision",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +135,12 @@ func TestContentCatalog(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	filter := domain.CatalogFilter{ActorID: reader, TopicID: topic, Status: domain.ContentStatusPublished, PageSize: 1}
+	filter := domain.CatalogFilter{
+		ActorID:  reader,
+		TopicID:  topic,
+		Status:   domain.ContentStatusPublished,
+		PageSize: 1,
+	}
 	page1, cursor, err := svc.Catalog(ctx, filter, "")
 	if err != nil || len(page1) != 1 || cursor == "" {
 		t.Fatalf("first catalog page: %+v, cursor present = %v, error = %v", page1, cursor != "", err)

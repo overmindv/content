@@ -35,9 +35,10 @@ type liveReviewActor struct {
 }
 
 type liveReviewUsers struct {
-	URL, ReadToken string
-	Admin          liveReviewActor
-	client         *http.Client
+	URL       string
+	ReadToken string
+	Admin     liveReviewActor
+	client    *http.Client
 }
 
 func startReviewUsers(t *testing.T, pool *pgxpool.Pool, topic string) liveReviewUsers {
@@ -147,7 +148,13 @@ func startReviewUsers(t *testing.T, pool *pgxpool.Pool, topic string) liveReview
 			t.Error("Users fixture did not stop")
 		}
 	})
-	fixture := liveReviewUsers{URL: "http://" + address, ReadToken: readToken, client: &http.Client{Timeout: 5 * time.Second}}
+	fixture := liveReviewUsers{
+		URL:       "http://" + address,
+		ReadToken: readToken,
+		client: &http.Client{
+			Timeout: 5 * time.Second,
+		},
+	}
 	deadline := time.Now().Add(20 * time.Second)
 	for {
 		response, requestErr := fixture.client.Get(fixture.URL + "/health")
@@ -218,7 +225,10 @@ func (u liveReviewUsers) authenticate(t *testing.T, operation string, input map[
 		t.Fatal("Users authentication returned incomplete identity")
 	}
 
-	return liveReviewActor{ID: auth.User.ID, Token: auth.Token}
+	return liveReviewActor{
+		ID:    auth.User.ID,
+		Token: auth.Token,
+	}
 }
 
 func (u liveReviewUsers) register(t *testing.T) liveReviewActor {

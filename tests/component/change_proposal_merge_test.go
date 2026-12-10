@@ -21,17 +21,22 @@ import (
 const mergeMaterialTopic = "fixture.material.merge"
 
 type mergeFixture struct {
-	t            testing.TB
-	pool         *pgxpool.Pool
-	store        *postgres.ContentItemStore
-	item         domain.ContentItem
-	owner, topic string
+	t     testing.TB
+	pool  *pgxpool.Pool
+	store *postgres.ContentItemStore
+	item  domain.ContentItem
+	owner string
+	topic string
 }
 
 func newMergeFixture(t testing.TB, options ...postgres.StoreOption) mergeFixture {
 	t.Helper()
 	f := newDraftReviewFixture(t, options...)
-	state := domain.ChangeContentItemStateInput{ID: f.item.ID, ExpectedRevisionID: f.item.CurrentRevisionID, ActorID: f.owner}
+	state := domain.ChangeContentItemStateInput{
+		ID:                 f.item.ID,
+		ExpectedRevisionID: f.item.CurrentRevisionID,
+		ActorID:            f.owner,
+	}
 	published, err := f.store.ChangeState(t.Context(), state, domain.ContentStatusPublished)
 	if err != nil {
 		t.Fatal(err)
@@ -53,10 +58,18 @@ func newDraftReviewFixture(t testing.TB, options ...postgres.StoreOption) mergeF
 		postgres.WithOutbox(true, "fixture.legacy.merge"),
 		postgres.WithMaterialActivity(mergeMaterialTopic, ""),
 	}, options...)
-	f := mergeFixture{t: t, pool: pool, store: postgres.NewContentItemStore(pool, options...), owner: uuid.NewString(), topic: uuid.NewString()}
+	f := mergeFixture{
+		t:     t,
+		pool:  pool,
+		store: postgres.NewContentItemStore(pool, options...),
+		owner: uuid.NewString(),
+		topic: uuid.NewString(),
+	}
 	input := builders.ContentItem()
 	input.CreatedBy, input.Slug = f.owner, uuid.NewString()
-	input.Learning = &domain.LearningMetadata{TopicIDs: []string{f.topic}}
+	input.Learning = &domain.LearningMetadata{
+		TopicIDs: []string{f.topic},
+	}
 	f.item, err = f.store.Create(t.Context(), input)
 	if err != nil {
 		t.Fatal(err)
@@ -78,7 +91,11 @@ func newDraftReviewFixture(t testing.TB, options ...postgres.StoreOption) mergeF
 func (f mergeFixture) proposal(author, source string, attachments *domain.AttachmentSet) domain.ChangeProposal {
 	f.t.Helper()
 	p, err := f.store.OpenChangeProposal(f.t.Context(), domain.OpenChangeProposalInput{
-		ContentItemID: f.item.ID, BaseRevisionID: f.item.PublishedRevisionID, AuthorID: author, Source: source, Attachments: attachments,
+		ContentItemID:  f.item.ID,
+		BaseRevisionID: f.item.PublishedRevisionID,
+		AuthorID:       author,
+		Source:         source,
+		Attachments:    attachments,
 	})
 	if err != nil {
 		f.t.Fatal(err)
@@ -91,14 +108,21 @@ func (f mergeFixture) approve(p domain.ChangeProposal) string {
 	f.t.Helper()
 	other := uuid.NewString()
 	if err := f.store.AssignReviewers(f.t.Context(), domain.ReviewAssignmentRequest{
-		ProposalID: p.ID, RevisionID: p.Head.ID, TopicID: f.topic, RankedCandidateIDs: []string{f.owner, other},
+		ProposalID:         p.ID,
+		RevisionID:         p.Head.ID,
+		TopicID:            f.topic,
+		RankedCandidateIDs: []string{f.owner, other},
 	}); err != nil {
 		f.t.Fatal(err)
 	}
 	for _, actor := range []string{f.owner, other} {
 		if _, err := f.store.SubmitReviewDecision(f.t.Context(), domain.SubmitReviewDecisionInput{
 			ReviewRevisionRef: domain.ReviewRevisionRef{
-				ReviewActor: domain.ReviewActor{ProposalID: p.ID, ActorID: actor}, RevisionID: p.Head.ID,
+				ReviewActor: domain.ReviewActor{
+					ProposalID: p.ID,
+					ActorID:    actor,
+				},
+				RevisionID: p.Head.ID,
 			},
 			Decision: domain.ReviewApprove,
 		}); err != nil {
@@ -111,7 +135,9 @@ func (f mergeFixture) approve(p domain.ChangeProposal) string {
 
 func (f mergeFixture) merge(p domain.ChangeProposal) (domain.MergeChangeProposalResult, error) {
 	return f.store.MergeChangeProposal(f.t.Context(), domain.MergeChangeProposalInput{
-		ProposalID: p.ID, ExpectedHeadID: p.Head.ID, ActorID: f.owner,
+		ProposalID:     p.ID,
+		ExpectedHeadID: p.Head.ID,
+		ActorID:        f.owner,
 	})
 }
 
@@ -127,8 +153,11 @@ func TestMergeCompetingProposals(t *testing.T) {
 	f := newMergeFixture(t)
 	ctx := t.Context()
 	draft, err := f.store.CreateRevision(ctx, domain.CreateContentRevisionInput{
-		ContentItemID: f.item.ID, ExpectedRevisionID: f.item.CurrentRevisionID,
-		Source: "# Private draft", Format: domain.ContentFormatMarkdown, CreatedBy: f.owner,
+		ContentItemID:      f.item.ID,
+		ExpectedRevisionID: f.item.CurrentRevisionID,
+		Source:             "# Private draft",
+		Format:             domain.ContentFormatMarkdown,
+		CreatedBy:          f.owner,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -138,7 +167,9 @@ func TestMergeCompetingProposals(t *testing.T) {
 	f.approve(first)
 	f.approve(second)
 	if _, mergeErr := f.store.MergeChangeProposal(ctx, domain.MergeChangeProposalInput{
-		ProposalID: first.ID, ExpectedHeadID: first.Head.ID, ActorID: first.AuthorID,
+		ProposalID:     first.ID,
+		ExpectedHeadID: first.Head.ID,
+		ActorID:        first.AuthorID,
 	}); !errors.Is(mergeErr, service.ErrProposalNotFound) {
 		t.Fatal("non-owner could accept a proposal", mergeErr)
 	}
@@ -153,7 +184,11 @@ func TestMergeCompetingProposals(t *testing.T) {
 		go func() {
 			<-start
 			m, mergeErr := f.merge(p)
-			out <- outcome{p: p, id: m.PublishedRevisionID, err: mergeErr}
+			out <- outcome{
+				p:   p,
+				id:  m.PublishedRevisionID,
+				err: mergeErr,
+			}
 		}()
 	}
 	close(start)
@@ -214,7 +249,11 @@ func TestMergeRollsBackWhenPublicEventFails(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	input := domain.MergeChangeProposalInput{ProposalID: p.ID, ExpectedHeadID: p.Head.ID, ActorID: f.owner}
+	input := domain.MergeChangeProposalInput{
+		ProposalID:     p.ID,
+		ExpectedHeadID: p.Head.ID,
+		ActorID:        f.owner,
+	}
 	if result, err := failing.MergeChangeProposal(ctx, input); err == nil || result.PublishedRevisionID != "" {
 		t.Fatal("merge did not roll back on an outbox error", err)
 	}
@@ -238,15 +277,22 @@ func TestMergeWaitsForAttachmentBindingAndRechecksReview(t *testing.T) {
 	author, fileID := uuid.NewString(), uuid.NewString()
 	media, unavailable, active := mediaBindingFixture(t, ctx, map[string]string{fileID: author}, "")
 	p := f.proposal(author, "# Proposal with an attachment", &domain.AttachmentSet{
-		Assets: []domain.CreateContentAssetInput{{AssetID: fileID, Kind: domain.AssetKindAttachment}},
+		Assets: []domain.CreateContentAssetInput{{
+			AssetID: fileID,
+			Kind:    domain.AssetKindAttachment,
+		}},
 	})
 	if _, err := f.merge(p); !errors.Is(err, service.ErrReviewRequired) {
 		t.Fatal("unreviewed proposal was accepted", err)
 	}
 	peer := f.approve(p)
 	thread, err := f.store.CreateReviewThread(ctx, domain.CreateReviewThreadInput{
-		ReviewActor: domain.ReviewActor{ProposalID: p.ID, ActorID: peer},
-		RevisionID:  p.Head.ID, Body: "Check the attachment",
+		ReviewActor: domain.ReviewActor{
+			ProposalID: p.ID,
+			ActorID:    peer,
+		},
+		RevisionID: p.Head.ID,
+		Body:       "Check the attachment",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -255,7 +301,11 @@ func TestMergeWaitsForAttachmentBindingAndRechecksReview(t *testing.T) {
 		t.Fatal("open discussion did not block merge", mergeErr)
 	}
 	if _, err = f.store.SetReviewThreadResolved(ctx, domain.ReviewThreadRef{
-		ReviewActor: domain.ReviewActor{ProposalID: p.ID, ActorID: peer}, ThreadID: thread.ID,
+		ReviewActor: domain.ReviewActor{
+			ProposalID: p.ID,
+			ActorID:    peer,
+		},
+		ThreadID: thread.ID,
 	}, true); err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +389,11 @@ func TestMergeWaitsForAttachmentBindingAndRechecksReview(t *testing.T) {
 	if active(fileID) != 1 {
 		t.Fatal("merge did not keep exactly one active binding for the published file")
 	}
-	ref := domain.PublishedAttachmentRef{MaterialID: f.item.ID, RevisionID: merged.PublishedRevisionID, FileID: fileID}
+	ref := domain.PublishedAttachmentRef{
+		MaterialID: f.item.ID,
+		RevisionID: merged.PublishedRevisionID,
+		FileID:     fileID,
+	}
 	if err = f.store.CheckPublishedAttachment(ctx, ref); err != nil {
 		t.Fatal("attachment is not accessible from the merged version", err)
 	}

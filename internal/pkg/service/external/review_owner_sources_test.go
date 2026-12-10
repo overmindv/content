@@ -28,8 +28,10 @@ func reviewFixtureID(id int) string {
 func ownerSourceFixture(t testing.TB, total int, failScores bool) (*ReviewOwnerSource, domain.ReviewCheck, *atomic.Int32) {
 	t.Helper()
 	check := domain.ReviewCheck{
-		TopicID: reviewFixtureID(9000), ProposalAuthorID: reviewFixtureID(1),
-		MaterialOwnerID: reviewFixtureID(total), AssigneeIDs: []string{reviewFixtureID(2), reviewFixtureID(3), reviewFixtureID(total - 1)},
+		TopicID:          reviewFixtureID(9000),
+		ProposalAuthorID: reviewFixtureID(1),
+		MaterialOwnerID:  reviewFixtureID(total),
+		AssigneeIDs:      []string{reviewFixtureID(2), reviewFixtureID(3), reviewFixtureID(total - 1)},
 	}
 	ids := make([]string, total)
 	for i := range ids {
@@ -56,7 +58,11 @@ func ownerSourceFixture(t testing.TB, total int, failScores bool) (*ReviewOwnerS
 			}
 			page = ids[i+1:]
 		}
-		result := reviewGrantPage{reviewIDs: reviewIDs{UserIDs: page}}
+		result := reviewGrantPage{
+			reviewIDs: reviewIDs{
+				UserIDs: page,
+			},
+		}
 		if len(page) > reviewPageSize {
 			result.UserIDs = page[:reviewPageSize]
 			result.NextAfter = page[reviewPageSize-1]
@@ -84,7 +90,10 @@ func ownerSourceFixture(t testing.TB, total int, failScores bool) (*ReviewOwnerS
 			case pos >= 66:
 				points = 0
 			}
-			rows = append(rows, reviewScore{UserID: id, Points: &points})
+			rows = append(rows, reviewScore{
+				UserID: id,
+				Points: &points,
+			})
 		}
 		slices.Reverse(rows)
 		if failScores {
@@ -160,7 +169,10 @@ func TestReviewOwnerSourceRejectsRemotePlaintextAndTokenReuse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, example := range []struct{ users, token string }{
+	for _, example := range []struct {
+		users string
+		token string
+	}{
 		{"http://users.example.test", ownerUsersToken},
 		{"https://users.example.test", ownerRatingsToken},
 	} {

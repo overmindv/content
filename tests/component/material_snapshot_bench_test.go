@@ -67,7 +67,9 @@ func BenchmarkMaterialSnapshotPage(b *testing.B) {
 		b.ReportAllocs()
 		store := postgres.NewContentItemStore(pool)
 		for b.Loop() {
-			page, err := store.SnapshotMaterials(b.Context(), domain.MaterialSnapshotInput{PageSize: 50})
+			page, err := store.SnapshotMaterials(b.Context(), domain.MaterialSnapshotInput{
+				PageSize: 50,
+			})
 			if err != nil || len(page.Entries) != 50 || page.NextAfterID == "" {
 				b.Fatal("expected a full snapshot page", err)
 			}

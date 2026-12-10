@@ -43,17 +43,29 @@ func (s *attachmentSignatureFixture) observed() (int, domain.PublishedAttachment
 func TestPublishedAttachmentAuthorization(t *testing.T) {
 	store := postgresContentFixture(t)
 	items := service.NewContentItemService(store, nil)
-	signature := &attachmentSignatureFixture{download: domain.AttachmentDownload{
-		URL: "https://objects.invalid/media/fixture?signature=fixture", ExpiresAt: time.Now().Add(30 * time.Second),
-	}}
+	signature := &attachmentSignatureFixture{
+		download: domain.AttachmentDownload{
+			URL:       "https://objects.invalid/media/fixture?signature=fixture",
+			ExpiresAt: time.Now().Add(30 * time.Second),
+		},
+	}
 	items.SetPublishedAttachmentSigner(signature)
 	ctx, client := newGRPCTestClient(t, testServiceToken, NewServer(items, nil, nil))
 	auth := metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", "Bearer "+testServiceToken, "x-user-id", testOtherActor))
 	pdfID := uuid.NewString()
 	item, err := store.Create(ctx, domain.CreateContentItemInput{
-		Type: "article", Status: "draft", Title: "Attachment permissions", Slug: "attachment-" + uuid.NewString(),
-		Format: "markdown", Source: "# Published PDF", CreatedBy: testActor,
-		Assets: []domain.CreateContentAssetInput{{AssetID: pdfID, Kind: "pdf", Title: "handout.pdf"}},
+		Type:      "article",
+		Status:    "draft",
+		Title:     "Attachment permissions",
+		Slug:      "attachment-" + uuid.NewString(),
+		Format:    "markdown",
+		Source:    "# Published PDF",
+		CreatedBy: testActor,
+		Assets: []domain.CreateContentAssetInput{{
+			AssetID: pdfID,
+			Kind:    "pdf",
+			Title:   "handout.pdf",
+		}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -63,14 +75,20 @@ func TestPublishedAttachmentAuthorization(t *testing.T) {
 		t.Helper()
 		before, _ := signature.observed()
 		link, callErr := client.GetPublishedAttachmentDownload(requestContext, &contentpb.GetPublishedAttachmentDownloadRequest{
-			MaterialId: item.ID, RevisionId: revisionID, FileId: fileID,
+			MaterialId: item.ID,
+			RevisionId: revisionID,
+			FileId:     fileID,
 		})
 		if status.Code(callErr) != want {
 			t.Error("download status", status.Code(callErr), "want", want)
 		}
 		calls, ref := signature.observed()
 		if want == codes.OK {
-			if calls != before+1 || ref != (domain.PublishedAttachmentRef{MaterialID: item.ID, RevisionID: revisionID, FileID: fileID}) ||
+			if calls != before+1 || ref != (domain.PublishedAttachmentRef{
+				MaterialID: item.ID,
+				RevisionID: revisionID,
+				FileID:     fileID,
+			}) ||
 				link.GetUrl() != signature.download.URL || !link.GetExpiresAt().AsTime().Equal(signature.download.ExpiresAt) {
 				t.Error("wrong attachment or signature")
 			}
@@ -80,7 +98,11 @@ func TestPublishedAttachmentAuthorization(t *testing.T) {
 	}
 	check(ctx, first, pdfID, codes.Unauthenticated)
 	check(auth, first, pdfID, codes.NotFound)
-	state := domain.ChangeContentItemStateInput{ID: item.ID, ActorID: testActor, ExpectedRevisionID: first}
+	state := domain.ChangeContentItemStateInput{
+		ID:                 item.ID,
+		ActorID:            testActor,
+		ExpectedRevisionID: first,
+	}
 	if _, err = store.ChangeState(ctx, state, domain.ContentStatusPublished); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +110,11 @@ func TestPublishedAttachmentAuthorization(t *testing.T) {
 	check(auth, first, uuid.NewString(), codes.NotFound)
 	check(auth, first, "%2f", codes.InvalidArgument)
 	second, err := store.CreateRevision(ctx, domain.CreateContentRevisionInput{
-		ContentItemID: item.ID, ExpectedRevisionID: first, CreatedBy: testActor, Format: "markdown", Source: "# Working revision",
+		ContentItemID:      item.ID,
+		ExpectedRevisionID: first,
+		CreatedBy:          testActor,
+		Format:             "markdown",
+		Source:             "# Working revision",
 	})
 	if err != nil {
 		t.Fatal(err)

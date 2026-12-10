@@ -26,26 +26,43 @@ func TestSaveDraftDoesNotOverwriteAnotherRevision(t *testing.T) {
 	create := builders.ContentItem()
 	create.Slug += "-" + uuid.NewString()
 	create.CreatedBy = uuid.NewString()
-	create.Learning = &domain.LearningMetadata{EstimatedMinutes: 17, TopicIDs: []string{uuid.NewString()}}
+	create.Learning = &domain.LearningMetadata{
+		EstimatedMinutes: 17,
+		TopicIDs:         []string{uuid.NewString()},
+	}
 	item, err := store.Create(ctx, create)
 	if err != nil {
 		t.Fatal(err)
 	}
 	topic := uuid.NewString()
-	files := &domain.AttachmentSet{Assets: []domain.CreateContentAssetInput{
-		{AssetID: uuid.NewString(), Kind: domain.AssetKindAttachment},
-	}}
+	files := &domain.AttachmentSet{
+		Assets: []domain.CreateContentAssetInput{
+			{
+				AssetID: uuid.NewString(),
+				Kind:    domain.AssetKindAttachment,
+			},
+		},
+	}
 	input := domain.CreateContentRevisionInput{
-		ContentItemID: item.ID, ExpectedRevisionID: item.CurrentRevisionID, CreatedBy: create.CreatedBy,
-		Format: domain.ContentFormatMarkdown, Source: "    code\n\n", Attachments: files,
-		DraftMetadata: &domain.DraftMetadata{Title: "New title", TopicIDs: []string{topic}},
+		ContentItemID:      item.ID,
+		ExpectedRevisionID: item.CurrentRevisionID,
+		CreatedBy:          create.CreatedBy,
+		Format:             domain.ContentFormatMarkdown,
+		Source:             "    code\n\n",
+		Attachments:        files,
+		DraftMetadata: &domain.DraftMetadata{
+			Title:    "New title",
+			TopicIDs: []string{topic},
+		},
 	}
 	revision, err := store.CreateRevision(ctx, input)
 	if err != nil {
 		t.Fatal(err)
 	}
 	stale := input
-	stale.Source, stale.DraftMetadata, stale.Attachments = "# Stale", &domain.DraftMetadata{Title: "Stale"}, &domain.AttachmentSet{}
+	stale.Source, stale.DraftMetadata, stale.Attachments = "# Stale", &domain.DraftMetadata{
+		Title: "Stale",
+	}, &domain.AttachmentSet{}
 	if _, err = store.CreateRevision(ctx, stale); !errors.Is(err, service.ErrRevisionConflict) {
 		t.Error("stale save", err)
 	}
@@ -69,12 +86,18 @@ func TestSaveDraftDoesNotOverwriteAnotherRevision(t *testing.T) {
 	}
 
 	input.ExpectedRevisionID = revision.ID
-	input.DraftMetadata = &domain.DraftMetadata{Title: "No topics"}
+	input.DraftMetadata = &domain.DraftMetadata{
+		Title: "No topics",
+	}
 	revision, err = store.CreateRevision(ctx, input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	state := domain.ChangeContentItemStateInput{ID: item.ID, ExpectedRevisionID: revision.ID, ActorID: create.CreatedBy}
+	state := domain.ChangeContentItemStateInput{
+		ID:                 item.ID,
+		ExpectedRevisionID: revision.ID,
+		ActorID:            create.CreatedBy,
+	}
 	published, err := store.ChangeState(ctx, state, domain.ContentStatusPublished)
 	if err != nil || published.Learning == nil || len(published.Learning.TopicIDs) != 0 || published.Learning.EstimatedMinutes != 17 {
 		t.Fatal("clearing topics changed unrelated fields", err)
@@ -95,11 +118,17 @@ func BenchmarkSaveDraft(b *testing.B) {
 		b.Run(name, func(b *testing.B) {
 			store, item := seedRevisionHistory(b, 100, "# Draft")
 			input := domain.CreateContentRevisionInput{
-				ContentItemID: item.ID, ExpectedRevisionID: item.CurrentRevisionID, CreatedBy: item.CreatedBy,
-				Format: domain.ContentFormatMarkdown, Source: strings.Repeat("text\n", 800),
+				ContentItemID:      item.ID,
+				ExpectedRevisionID: item.CurrentRevisionID,
+				CreatedBy:          item.CreatedBy,
+				Format:             domain.ContentFormatMarkdown,
+				Source:             strings.Repeat("text\n", 800),
 			}
 			if name == "with_metadata" {
-				input.DraftMetadata = &domain.DraftMetadata{Title: "New title", TopicIDs: []string{uuid.NewString(), uuid.NewString()}}
+				input.DraftMetadata = &domain.DraftMetadata{
+					Title:    "New title",
+					TopicIDs: []string{uuid.NewString(), uuid.NewString()},
+				}
 			}
 			b.ReportAllocs()
 			for b.Loop() {

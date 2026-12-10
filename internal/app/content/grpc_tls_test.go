@@ -39,7 +39,9 @@ func TestGRPCServerTLS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := newGRPCServer(NewServer(nil, nil, nil), config.GRPCConfig{ServiceToken: testServiceToken}, grpc.Creds(credentials.NewTLS(tlsConfig)))
+	server := newGRPCServer(NewServer(nil, nil, nil), config.GRPCConfig{
+		ServiceToken: testServiceToken,
+	}, grpc.Creds(credentials.NewTLS(tlsConfig)))
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
 
@@ -48,8 +50,14 @@ func TestGRPCServerTLS(t *testing.T) {
 		transport credentials.TransportCredentials
 		want      codes.Code
 	}{
-		{"trusted", credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}), codes.Unauthenticated},
-		{"unknown CA", credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12, RootCAs: x509.NewCertPool()}), codes.Unavailable},
+		{"trusted", credentials.NewTLS(&tls.Config{
+			MinVersion: tls.VersionTLS12,
+			RootCAs:    roots,
+		}), codes.Unauthenticated},
+		{"unknown CA", credentials.NewTLS(&tls.Config{
+			MinVersion: tls.VersionTLS12,
+			RootCAs:    x509.NewCertPool(),
+		}), codes.Unavailable},
 		{"plaintext", insecure.NewCredentials(), codes.Unavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -75,9 +83,16 @@ func TestGRPCTLSRejectsPartialConfiguration(t *testing.T) {
 	t.Parallel()
 
 	for _, cfg := range []config.GRPCConfig{
-		{TLSCertFile: fixtureCertificateFile},
-		{TLSKeyFile: fixtureKeyFile},
-		{TLSCertFile: filepath.Join(t.TempDir(), "missing.pem"), TLSKeyFile: fixtureKeyFile},
+		{
+			TLSCertFile: fixtureCertificateFile,
+		},
+		{
+			TLSKeyFile: fixtureKeyFile,
+		},
+		{
+			TLSCertFile: filepath.Join(t.TempDir(), "missing.pem"),
+			TLSKeyFile:  fixtureKeyFile,
+		},
 	} {
 		if result, err := loadGRPCTLS(cfg); err == nil || result != nil {
 			t.Error("invalid TLS configuration was accepted")
@@ -95,11 +110,20 @@ func testGRPCTLSFiles(t *testing.T) (config.GRPCConfig, *x509.CertPool) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	cfg := config.GRPCConfig{TLSCertFile: filepath.Join(dir, fixtureCertificateFile), TLSKeyFile: filepath.Join(dir, fixtureKeyFile)}
-	if err := os.WriteFile(cfg.TLSCertFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]}), 0600); err != nil {
+	cfg := config.GRPCConfig{
+		TLSCertFile: filepath.Join(dir, fixtureCertificateFile),
+		TLSKeyFile:  filepath.Join(dir, fixtureKeyFile),
+	}
+	if err := os.WriteFile(cfg.TLSCertFile, pem.EncodeToMemory(&pem.Block{
+		Type:  "CERTIFICATE",
+		Bytes: cert.Certificate[0],
+	}), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(cfg.TLSKeyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}), 0600); err != nil {
+	if err := os.WriteFile(cfg.TLSKeyFile, pem.EncodeToMemory(&pem.Block{
+		Type:  "PRIVATE KEY",
+		Bytes: key,
+	}), 0600); err != nil {
 		t.Fatal(err)
 	}
 	roots := x509.NewCertPool()

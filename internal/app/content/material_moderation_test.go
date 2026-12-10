@@ -29,11 +29,16 @@ func TestModerationServiceCredential(t *testing.T) {
 			"authorization", "Bearer " + token, "x-user-id", testActor,
 		}, extra...)...))
 	}
-	read := &contentpb.GetMaterialModerationRequest{MaterialId: testOtherActor}
+	read := &contentpb.GetMaterialModerationRequest{
+		MaterialId: testOtherActor,
+	}
 	version := int64(0)
 	set := &contentpb.SetMaterialModerationRequest{
-		MaterialId: testOtherActor, ExpectedPublishedRevisionId: testActor, ExpectedModerationVersion: &version,
-		Action: contentpb.MaterialModerationAction_MATERIAL_MODERATION_ACTION_HIDE, Reason: "  Incorrect content  ",
+		MaterialId:                  testOtherActor,
+		ExpectedPublishedRevisionId: testActor,
+		ExpectedModerationVersion:   &version,
+		Action:                      contentpb.MaterialModerationAction_MATERIAL_MODERATION_ACTION_HIDE,
+		Reason:                      "  Incorrect content  ",
 	}
 	spoofed := actor(testServiceToken, "x-role", "admin", "x-is-admin", "true")
 	if _, err := client.GetMaterialModeration(spoofed, read); status.Code(err) != codes.Unauthenticated {
@@ -42,7 +47,9 @@ func TestModerationServiceCredential(t *testing.T) {
 	if _, err := client.SetMaterialModeration(spoofed, set); status.Code(err) != codes.Unauthenticated {
 		t.Errorf("normal service credential could moderate: %v", err)
 	}
-	if _, err := client.GetContentItem(actor(moderationFixture), &contentpb.GetContentItemRequest{Id: testOtherActor}); status.Code(err) != codes.Unauthenticated {
+	if _, err := client.GetContentItem(actor(moderationFixture), &contentpb.GetContentItemRequest{
+		Id: testOtherActor,
+	}); status.Code(err) != codes.Unauthenticated {
 		t.Errorf("moderation credential could call ordinary methods: %v", err)
 	}
 	noActor := metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", "Bearer "+moderationFixture))
@@ -57,14 +64,27 @@ func TestModerationServiceCredential(t *testing.T) {
 
 	verified := actor(moderationFixture)
 	store.EXPECT().GetMaterialModeration(gomock.Any(), testOtherActor).
-		Return(domain.MaterialModeration{MaterialID: testOtherActor, PublishedRevisionID: testActor}, nil)
+		Return(domain.MaterialModeration{
+			MaterialID:          testOtherActor,
+			PublishedRevisionID: testActor,
+		}, nil)
 	if value, err := client.GetMaterialModeration(verified, read); err != nil || value.GetState().GetMaterialId() != testOtherActor {
 		t.Errorf("authorized state lookup: %v", err)
 	}
 	store.EXPECT().SetMaterialModeration(gomock.Any(), domain.SetMaterialModerationInput{
-		ActorID: testActor, Reason: "Incorrect content",
-		MaterialModeration: domain.MaterialModeration{MaterialID: testOtherActor, PublishedRevisionID: testActor, Hidden: true},
-	}).Return(domain.MaterialModeration{MaterialID: testOtherActor, PublishedRevisionID: testActor, Hidden: true, Version: 1}, nil)
+		ActorID: testActor,
+		Reason:  "Incorrect content",
+		MaterialModeration: domain.MaterialModeration{
+			MaterialID:          testOtherActor,
+			PublishedRevisionID: testActor,
+			Hidden:              true,
+		},
+	}).Return(domain.MaterialModeration{
+		MaterialID:          testOtherActor,
+		PublishedRevisionID: testActor,
+		Hidden:              true,
+		Version:             1,
+	}, nil)
 	if value, err := client.SetMaterialModeration(verified, set); err != nil || !value.GetState().GetHidden() || value.GetState().GetVersion() != 1 {
 		t.Errorf("authorized moderation: %v", err)
 	}
@@ -89,7 +109,11 @@ func TestModerationServiceCredential(t *testing.T) {
 func TestModerationConfig(t *testing.T) {
 	t.Parallel()
 
-	cfg := config.Config{GRPC: config.GRPCConfig{ServiceToken: moderationFixture}}
+	cfg := config.Config{
+		GRPC: config.GRPCConfig{
+			ServiceToken: moderationFixture,
+		},
+	}
 	if err := validateModerationConfig(cfg); err != nil {
 		t.Error(err)
 	}
